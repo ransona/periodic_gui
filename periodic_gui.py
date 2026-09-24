@@ -99,21 +99,32 @@ def generate_complete_dff(cfg, out, progress):
     onset=float(cfg['resolved_onset']); duration=float(cfg['duration']); indices=np.flatnonzero((times>=onset)&(times<onset+duration))
     if not len(indices): raise ValueError('No frames fall within the selected trial duration.')
     minimum_video_value=float(cfg.get('minimum_video_value',10.0)); video_offset=float(cfg.get('applied_video_offset',max(0.0,minimum_video_value-float(movie.min()))))
-    chunk=128; chunks=[indices[i:i+chunk] for i in range(0,len(indices),chunk)]; total=len(chunks)*3+1; progress(0,total,'complete movie: calculating baseline')
-    total_frame=np.zeros((ly,lx),np.float64)
-    for i,frame_indices in enumerate(chunks): total_frame+=movie[frame_indices].astype(np.float64).sum(0)+len(frame_indices)*video_offset; progress(i+1,total,'complete movie: calculating baseline')
-    mean=(total_frame/len(indices)).astype(np.float32); floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean),floor)
-    destination=Path(out)/'complete_dff.npy'; complete=np.lib.format.open_memmap(destination,mode='w+',dtype='float32',shape=(len(indices),ly,lx)); detrend_frames=max(3,int(round(float(cfg.get('detrend',30.0))*fs))); half=detrend_frames//2
-    for i,frame_indices in enumerate(chunks):
-        start=max(0,i*chunk-half); stop=min(len(indices),(i+1)*chunk+half); extended=movie[indices[start:stop]].astype(np.float32)+video_offset; dff=(extended-mean)/denominator
-        if detrend_frames>1: dff-=uniform_filter1d(dff,size=min(detrend_frames,len(dff)),axis=0,mode='nearest')
-        left=i*chunk-start; right=left+len(frame_indices); complete[i*chunk:i*chunk+len(frame_indices)]=dff[left:right]; progress(len(chunks)+i+1,total,'complete movie: detrending')
+    total=len(indices)+5; progress(0,total,'complete movie: loading full trial into RAM')
+    complete=movie[indices].astype(np.float32); complete+=video_offset
+    mean=complete.mean(axis=0,dtype=np.float64).astype(np.float32); floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean),floor)
+    complete-=mean; complete/=denominator
+    spatial_sigma=float(cfg.get('spatial_sigma',0))
+    if spatial_sigma>0:
+        progress(1,total,'complete movie: spatial filtering in RAM')
+        gaussian_filter(complete,sigma=(0,spatial_sigma,spatial_sigma),radius=(0,int(np.ceil(3*spatial_sigma)),int(np.ceil(3*spatial_sigma))),mode='nearest',output=complete)
+    temporal=int(cfg.get('temporal',1))
+    if temporal>1:
+        progress(2,total,'complete movie: temporal smoothing in RAM')
+        smoothed=uniform_filter1d(complete,size=temporal,axis=0,mode='wrap' if cfg.get('circular',True) else 'nearest')
+        complete[:]=smoothed; del smoothed
+    progress(3,total,'complete movie: detrending in RAM')
+    detrend_frames=max(3,int(round(float(cfg.get('detrend',30.0))*fs)))
+    if detrend_frames>1:
+        trend=uniform_filter1d(complete,size=min(detrend_frames,len(complete)),axis=0,mode='nearest')
+        complete-=trend; del trend
+    progress(4,total,'complete movie: saving data')
+    destination=Path(out)/'complete_dff.npy'; disk_movie=np.lib.format.open_memmap(destination,mode='w+',dtype='float32',shape=complete.shape); disk_movie[:]=complete; disk_movie.flush(); del disk_movie
     samples=np.concatenate([complete[i].ravel()[::64] for i in range(0,len(indices),max(1,len(indices)//100))]); lo,hi=np.percentile(samples,[1,99]); writer=Path(out)/'complete_dff.mp4'
     with imageio.get_writer(writer,fps=fs,codec='libx264',quality=8) as wr:
         for i in range(len(indices)):
             wr.append_data(np.clip((complete[i]-lo)/max(hi-lo,1e-12)*255,0,255).astype('uint8'))
-            if i%chunk==0: progress(2*len(chunks)+i//chunk+1,total,'complete movie: saving video')
-    (Path(out)/'complete_dff.json').write_text(json.dumps({'frames':len(indices),'duration_s':len(indices)/fs,'sampling_frequency_hz':fs,'detrend_window_s':cfg.get('detrend',30.0),'baseline_offset':video_offset,'baseline_floor':floor},indent=2))
+            if i%10==0: progress(i+5,total,'complete movie: saving video')
+    (Path(out)/'complete_dff.json').write_text(json.dumps({'frames':len(indices),'duration_s':len(indices)/fs,'sampling_frequency_hz':fs,'detrend_window_s':cfg.get('detrend',30.0),'baseline_offset':video_offset,'baseline_floor':floor,'processing_mode':'full trial in RAM'},indent=2))
     progress(total,total,'complete movie: complete')
 
 
