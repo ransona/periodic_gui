@@ -2,8 +2,8 @@
 """PySide6 GUI for periodic retinotopy analysis."""
 import json, os, sys
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QUrl, Qt, QThread, Signal
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 from periodic_gui import experiment_info, run_analysis
 
@@ -24,10 +24,14 @@ class MainWindow(QMainWindow):
     def build(self):
         root=QWidget(); self.setCentralWidget(root); outer=QVBoxLayout(root); header=QWidget(); header.setStyleSheet('background:#162534; border-radius:8px;'); hl=QVBoxLayout(header); title=QLabel('periodicGUI'); title.setStyleSheet('color:white;font-size:24pt;font-weight:700;'); sub=QLabel('Frequency-encoded retinotopy analysis'); sub.setStyleSheet('color:#b9c9d6;font-size:11pt;'); hl.addWidget(title); hl.addWidget(sub); outer.addWidget(header)
         load=QGroupBox('Experiment'); lf=QFormLayout(load); self.user=QComboBox(); self.user.setEditable(True); self.user.addItem('adamranson'); self.exp=QComboBox(); self.exp.setEditable(True); self.load_btn=QPushButton('Load experiment'); self.load_btn.clicked.connect(self.load); lf.addRow('User ID',self.user); lf.addRow('Experiment ID',self.exp); lf.addRow('',self.load_btn); outer.addWidget(load)
-        split=QSplitter(Qt.Horizontal); outer.addWidget(split,1); left=QWidget(); ll=QVBoxLayout(left); self.sources=QListWidget(); self.conds=QListWidget(); self.runsbox=QListWidget(); self.conds.currentRowChanged.connect(self.show_condition); self.runsbox.currentRowChanged.connect(self.show_run); ll.addWidget(QLabel('Recording sources')); ll.addWidget(self.sources); ll.addWidget(QLabel('Stimulus conditions')); ll.addWidget(self.conds); ll.addWidget(QLabel('Cached runs')); ll.addWidget(self.runsbox); split.addWidget(left)
+        self.tabs=QTabWidget(); outer.addWidget(self.tabs,1); analysis_tab=QWidget(); self.tabs.addTab(analysis_tab,'Analysis'); analysis_outer=QVBoxLayout(analysis_tab)
+        split=QSplitter(Qt.Horizontal); analysis_outer.addWidget(split); left=QWidget(); ll=QVBoxLayout(left); self.sources=QListWidget(); self.conds=QListWidget(); self.runsbox=QListWidget(); self.conds.currentRowChanged.connect(self.show_condition); self.runsbox.currentRowChanged.connect(self.show_run); ll.addWidget(QLabel('Recording sources')); ll.addWidget(self.sources); ll.addWidget(QLabel('Stimulus conditions')); ll.addWidget(self.conds); ll.addWidget(QLabel('Cached runs')); ll.addWidget(self.runsbox); split.addWidget(left)
         right=QWidget(); rl=QVBoxLayout(right); self.info=QTextEdit(); self.info.setReadOnly(True); rl.addWidget(self.info,1); settings=QGroupBox('Analysis settings'); form=QFormLayout(settings); self.period=self.ds(5); self.duration=self.ds(300); self.exclude=self.ds(0); self.frequency=self.ds(0); self.sigma=self.ds(0); self.radius=self.ispin(0); self.temporal=self.ispin(1); self.detrend=self.ds(30); self.downsample=self.ispin(1); self.circular=QComboBox(); self.circular.addItems(['Circular','Non-circular']);
         for label,w in [('Stimulus period (s)',self.period),('Stimulus duration (s)',self.duration),('Exclude initial stimulus (s)',self.exclude),('Analysis frequency (Hz; 0=period)',self.frequency),('Spatial Gaussian sigma',self.sigma),('Gaussian radius',self.radius),('Temporal smoothing (frames)',self.temporal),('Detrend window (s; 0=off)',self.detrend),('Spatial downsample factor',self.downsample),('Temporal boundary',self.circular)]: form.addRow(label,w)
         self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
+        outputs=QWidget(); self.tabs.addTab(outputs,'Outputs'); ol=QVBoxLayout(outputs); self.output_run=QLabel('Select a cached run in the Analysis tab.'); ol.addWidget(self.output_run)
+        output_split=QSplitter(Qt.Horizontal); ol.addWidget(output_split,1); lists=QWidget(); lists_layout=QVBoxLayout(lists); lists_layout.addWidget(QLabel('Figures')); self.figure_list=QListWidget(); self.figure_list.currentItemChanged.connect(self.preview_figure); lists_layout.addWidget(self.figure_list); lists_layout.addWidget(QLabel('Videos')); self.video_list=QListWidget(); self.video_list.currentItemChanged.connect(self.select_video); lists_layout.addWidget(self.video_list); output_split.addWidget(lists)
+        preview=QWidget(); preview_layout=QVBoxLayout(preview); self.preview=QLabel('Select a figure to preview'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(500,400); self.preview.setStyleSheet('background:white;border:1px solid #dce4e8;border-radius:6px;'); preview_layout.addWidget(self.preview,1); self.output_details=QTextEdit(); self.output_details.setReadOnly(True); self.output_details.setMaximumHeight(110); preview_layout.addWidget(self.output_details); buttons=QHBoxLayout(); open_file=QPushButton('Open selected file'); open_file.clicked.connect(self.open_selected_output); open_folder=QPushButton('Open output folder'); open_folder.clicked.connect(self.open_output_folder); buttons.addWidget(open_file); buttons.addWidget(open_folder); buttons.addStretch(); preview_layout.addLayout(buttons); output_split.addWidget(preview); output_split.setSizes([330,920])
     def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def load(self):
@@ -39,7 +43,30 @@ class MainWindow(QMainWindow):
     def refresh_runs(self,p): self.runs=sorted((p/'periodic').glob('run_*')) if (p/'periodic').exists() else []; self.runsbox.clear(); self.runsbox.addItems([x.name for x in self.runs])
     def show_run(self,row):
         if 0<=row<len(self.runs):
-            f=self.runs[row]/'config.json'; self.info.setPlainText(f.read_text() if f.exists() else 'No configuration file.')
+            f=self.runs[row]/'config.json'; self.info.setPlainText(f.read_text() if f.exists() else 'No configuration file.'); self.populate_outputs(self.runs[row])
+    def populate_outputs(self,run):
+        self.output_run.setText(f'Outputs for {run.name}'); self.figure_list.clear(); self.video_list.clear(); self.preview.clear(); self.preview.setText('Select a figure to preview.'); self.output_details.clear()
+        for path in sorted(run.rglob('*')):
+            if path.is_file() and path.suffix.lower() in {'.png','.jpg','.jpeg','.svg'}: self.figure_list.addItem(str(path.relative_to(run)))
+            elif path.is_file() and path.suffix.lower() in {'.mp4','.npy'}: self.video_list.addItem(str(path.relative_to(run)))
+    def output_path(self,item):
+        run=self.selected_run(); return run/item.text() if run and item else None
+    def preview_figure(self,item,previous=None):
+        path=self.output_path(item)
+        if not path: return
+        self.output_details.setPlainText(str(path))
+        if path.suffix.lower() == '.svg': self.preview.setText('SVG figure selected. Use “Open selected file” to view it.')
+        else:
+            pix=QPixmap(str(path)); self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation) if not pix.isNull() else QPixmap())
+    def select_video(self,item,previous=None):
+        path=self.output_path(item)
+        if path: self.output_details.setPlainText(f'{path}\nVideo preview opens in the system player.')
+    def open_selected_output(self):
+        item=self.figure_list.currentItem() or self.video_list.currentItem(); path=self.output_path(item)
+        if path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+    def open_output_folder(self):
+        run=self.selected_run()
+        if run: QDesktopServices.openUrl(QUrl.fromLocalFile(str(run)))
     def run(self):
         if not self.exp.currentText(): return
         source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'spatial_radius':self.radius.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_floor':100.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(lambda d,t,k:(self.progress.setMaximum(t),self.progress.setValue(d),self.status.setText(f'{k}: {d}/{t}'))); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
