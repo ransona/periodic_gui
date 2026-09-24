@@ -2,11 +2,11 @@
 """PySide6 GUI for periodic retinotopy analysis."""
 import json, os, sys
 from pathlib import Path
-from PySide6.QtCore import QUrl, Qt, QThread, Signal
-from PySide6.QtGui import QDesktopServices, QPixmap
+import numpy as np
+from PySide6.QtCore import QUrl, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-from PySide6.QtMultimediaWidgets import QVideoWidget
+import imageio.v3 as iio
 from periodic_gui import experiment_info, run_analysis
 
 
@@ -33,7 +33,7 @@ class MainWindow(QMainWindow):
         self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
         outputs=QWidget(); self.tabs.addTab(outputs,'Outputs'); ol=QVBoxLayout(outputs); self.output_run=QLabel('Select a cached run in the Analysis tab.'); ol.addWidget(self.output_run)
         output_split=QSplitter(Qt.Horizontal); ol.addWidget(output_split,1); lists=QWidget(); lists_layout=QVBoxLayout(lists); lists_layout.addWidget(QLabel('Cached runs')); self.output_runs=QListWidget(); self.output_runs.currentRowChanged.connect(self.show_output_run); lists_layout.addWidget(self.output_runs); lists_layout.addWidget(QLabel('Figures')); self.figure_list=QListWidget(); self.figure_list.currentItemChanged.connect(self.preview_figure); lists_layout.addWidget(self.figure_list); lists_layout.addWidget(QLabel('Videos')); self.video_list=QListWidget(); self.video_list.currentItemChanged.connect(self.select_video); lists_layout.addWidget(self.video_list); output_split.addWidget(lists)
-        preview=QWidget(); preview_layout=QVBoxLayout(preview); self.preview=QLabel('Select a figure to preview'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(500,280); self.preview.setStyleSheet('background:white;border:1px solid #dce4e8;border-radius:6px;'); preview_layout.addWidget(self.preview,1); self.video_widget=QVideoWidget(); self.video_widget.hide(); preview_layout.addWidget(self.video_widget,1); controls=QHBoxLayout(); self.play_btn=QPushButton('Play'); self.play_btn.clicked.connect(self.toggle_video); controls.addWidget(self.play_btn); self.low_slider=self.contrast_slider(5); self.high_slider=self.contrast_slider(95); controls.addWidget(QLabel('Low')); controls.addWidget(self.low_slider); controls.addWidget(QLabel('High')); controls.addWidget(self.high_slider); preview_layout.addLayout(controls); self.output_details=QTextEdit(); self.output_details.setReadOnly(True); self.output_details.setMaximumHeight(90); preview_layout.addWidget(self.output_details); buttons=QHBoxLayout(); open_file=QPushButton('Open selected file'); open_file.clicked.connect(self.open_selected_output); open_folder=QPushButton('Open output folder'); open_folder.clicked.connect(self.open_output_folder); buttons.addWidget(open_file); buttons.addWidget(open_folder); buttons.addStretch(); preview_layout.addLayout(buttons); output_split.addWidget(preview); output_split.setSizes([330,920]); self.audio=QAudioOutput(); self.player=QMediaPlayer(); self.player.setAudioOutput(self.audio); self.player.setVideoOutput(self.video_widget)
+        preview=QWidget(); preview_layout=QVBoxLayout(preview); self.preview=QLabel('Select a figure to preview'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumSize(500,280); self.preview.setStyleSheet('background:white;border:1px solid #dce4e8;border-radius:6px;'); preview_layout.addWidget(self.preview,1); controls=QHBoxLayout(); self.play_btn=QPushButton('Play'); self.play_btn.clicked.connect(self.toggle_video); controls.addWidget(self.play_btn); self.low_slider=self.contrast_slider(5); self.high_slider=self.contrast_slider(95); controls.addWidget(QLabel('Low')); controls.addWidget(self.low_slider); controls.addWidget(QLabel('High')); controls.addWidget(self.high_slider); preview_layout.addLayout(controls); self.output_details=QTextEdit(); self.output_details.setReadOnly(True); self.output_details.setMaximumHeight(90); preview_layout.addWidget(self.output_details); buttons=QHBoxLayout(); open_file=QPushButton('Open selected file'); open_file.clicked.connect(self.open_selected_output); open_folder=QPushButton('Open output folder'); open_folder.clicked.connect(self.open_output_folder); buttons.addWidget(open_file); buttons.addWidget(open_folder); buttons.addStretch(); preview_layout.addLayout(buttons); output_split.addWidget(preview); output_split.setSizes([330,920]); self.video_frames=None; self.video_index=0; self.video_timer=QTimer(); self.video_timer.timeout.connect(self.next_video_frame)
     def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def contrast_slider(self,value): w=QSlider(Qt.Horizontal); w.setRange(0,100); w.setValue(value); w.valueChanged.connect(lambda _: self.refresh_preview()); return w
@@ -66,14 +66,21 @@ class MainWindow(QMainWindow):
             self.preview.setText(''); self.refresh_preview()
     def select_video(self,item,previous=None):
         path=self.output_path(item)
-        if path and path.suffix.lower()=='.mp4': self.preview.hide(); self.video_widget.show(); self.player.setSource(QUrl.fromLocalFile(str(path))); self.output_details.setPlainText(str(path)); self.play_btn.setText('Play')
+        if path and path.suffix.lower()=='.mp4': self.preview.show(); self.video_frames=iio.imiter(path,index=None); self.video_index=0; self.output_details.setPlainText(str(path)); self.play_btn.setText('Play')
     def refresh_preview(self):
         item=self.figure_list.currentItem(); path=self.output_path(item)
         if not path or path.suffix.lower()=='.svg': return
-        pix=QPixmap(str(path)); self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation) if not pix.isNull() else QPixmap())
+        image=iio.imread(path)
+        if image.ndim==2: image=np.repeat(image[...,None],3,axis=2)
+        image=image[...,:3].astype(float); lo=np.percentile(image,self.low_slider.value()); hi=np.percentile(image,self.high_slider.value()); image=np.clip((image-lo)/max(hi-lo,1e-9)*255,0,255).astype('uint8'); h,w=image.shape[:2]; qimage=QImage(image.data,w,h,image.strides[0],QImage.Format_RGB888); self.preview.setPixmap(QPixmap.fromImage(qimage).scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
     def toggle_video(self):
-        if self.player.playbackState()==QMediaPlayer.PlaybackState.PlayingState: self.player.pause(); self.play_btn.setText('Play')
-        else: self.player.play(); self.play_btn.setText('Pause')
+        if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
+        else: self.video_timer.start(100); self.play_btn.setText('Pause')
+    def next_video_frame(self):
+        if self.video_frames is None: return
+        try: frame=next(self.video_frames)
+        except StopIteration: self.video_frames=iio.imiter(self.output_path(self.video_list.currentItem()),index=None); frame=next(self.video_frames)
+        frame=frame.astype('uint8'); h,w=frame.shape[:2]; image=QImage(frame.data,w,h,frame.strides[0],QImage.Format_RGB888); self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
     def open_selected_output(self):
         item=self.figure_list.currentItem() or self.video_list.currentItem(); path=self.output_path(item)
         if path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
