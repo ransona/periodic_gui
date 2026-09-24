@@ -37,7 +37,7 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
-    pipeline_version=8
+    pipeline_version=9
     cache_key=hashlib.sha1(json.dumps({**cfg,'pipeline_version':pipeline_version},sort_keys=True).encode()).hexdigest()[:10]
     cache_root=processed/'periodic'; cache_root.mkdir(parents=True,exist_ok=True)
     cached=None
@@ -51,11 +51,11 @@ def run_analysis(cfg, progress):
     if cached and all((cached/name).exists() for name in required_cache):
         progress(0, 0, 'cached')
         return cached
-    source=processed/cfg['source']; ops=np.load(source/'ops.npy',allow_pickle=True).item(); ly,lx=int(ops['Ly']),int(ops['Lx']); times=np.load(source/'timeline_frame_times.npy'); n=min(len(times),(source/'data.bin').stat().st_size//(2*ly*lx)); times=times[:n]; fs=1/float(np.median(np.diff(times))); movie=np.memmap(source/'data.bin',dtype=np.int16,mode='r',shape=(n,ly,lx))
+    source=processed/cfg['source']; ops=np.load(source/'ops.npy',allow_pickle=True).item(); ly,lx=int(ops['Ly']),int(ops['Lx']); times=np.load(source/'timeline_frame_times.npy'); n=min(len(times),(source/'data.bin').stat().st_size//(2*ly*lx)); times=times[:n]; fs=1/float(np.median(np.diff(times))); movie=np.memmap(source/'data.bin',dtype=np.int16,mode='r',shape=(n,ly,lx)); minimum_video_value=float(cfg.get('minimum_video_value',10.0)); progress(0,1,'determining video offset'); source_minimum=float(movie.min()); video_offset=max(0.0,minimum_video_value-source_minimum)
     tl=sio.loadmat(raw/f"{cfg['experiment_id']}_Timeline.mat",simplify_cells=True)['timelineSession']; names=list(tl['chNames']); b=tl['daqData'][:,names.index('Bonvision')]; bt=tl['time']; th=(b.min()+b.max())/2; ix=np.where((b[1:]>th)&(b[:-1]<=th))[0]+1; onset=cfg.get('onset') or float(bt[ix[0]])
     period=float(cfg['period']); start=onset+float(cfg['exclude']); duration=float(cfg['duration'])-float(cfg['exclude']); ncyc=int(duration//period); ncycle=max(2,int(round(period*fs))); rel=np.arange(ncycle)/fs; starts=start+np.arange(ncyc)*period; starts=starts[starts+rel[-1]<=times[-1]]; raw_cycle=np.zeros((ncycle,ly,lx),np.float32)
     for j,s in enumerate(starts):
-        fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
+        fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32)+video_offset; progress(j+1,len(starts),'cycles')
     raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean),baseline_floor); dff=(raw_cycle-mean)/denominator;
     fft_cycle=raw_cycle.copy()
     spatial_sigma=float(cfg.get('spatial_sigma',cfg.get('spatial_window',0)))
@@ -81,7 +81,7 @@ def run_analysis(cfg, progress):
     freq=np.fft.rfftfreq(len(fft_cycle),1/fs); raw_ft=np.fft.rfft(fft_cycle,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(raw_ft[k]); phase=np.angle(raw_ft[k]); f0_amplitude=abs(raw_ft[0]); response_dff=2*amp/np.maximum(f0_amplitude,baseline_floor*len(fft_cycle)); spectrum=np.mean(abs(raw_ft)**2,axis=(1,2));
     existing_numbers=[int(p.name.split('_',1)[0]) for p in cache_root.iterdir() if p.is_dir() and p.name.split('_',1)[0].isdigit()]
     progress(1,3,'saving data')
-    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape),'frequency_map':'2 * abs(filtered raw FFT target component) / abs(filtered raw FFT F0 component)'}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=response_dff,frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'source_minimum':source_minimum,'applied_video_offset':video_offset,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape),'frequency_map':'2 * abs(filtered raw FFT target component) / abs(filtered raw FFT F0 component)'}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=response_dff,frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     progress(2,3,'saving video and figures')
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
