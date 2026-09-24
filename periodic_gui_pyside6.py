@@ -141,7 +141,13 @@ class MainWindow(QMainWindow):
     def run(self):
         if not self.exp.currentText(): return
         source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_offset':10.0,'baseline_floor':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(lambda d,t,k:(self.progress.setMaximum(t),self.progress.setValue(d),self.status.setText(f'{k}: {d}/{t}'))); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
-    def done(self,path): self.run_btn.setEnabled(True); self.status.setText(f'Finished: {path}'); self.load()
+    def done(self,path):
+        self.run_btn.setEnabled(True); self.load()
+        index=self.run_dropdown.findText(Path(path).name)
+        if index >= 0:
+            self.run_dropdown.setCurrentIndex(index)
+            self.runsbox.setCurrentRow(index)
+        self.status.setText(f'Finished: {path}')
     def fail(self,msg): self.run_btn.setEnabled(True); QMessageBox.critical(self,'Analysis failed',msg)
     def selected_run(self): return self.runs[self.runsbox.currentRow()] if 0<=self.runsbox.currentRow()<len(self.runs) else None
     def rename(self):
