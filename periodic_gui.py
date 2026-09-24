@@ -8,7 +8,7 @@ from tkinter import simpledialog
 from tkinter import ttk, messagebox
 import numpy as np
 import scipy.io as sio
-from scipy.ndimage import uniform_filter, uniform_filter1d
+from scipy.ndimage import gaussian_filter, uniform_filter1d
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -37,7 +37,7 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
-    pipeline_version=5
+    pipeline_version=6
     cache_key=hashlib.sha1(json.dumps({**cfg,'pipeline_version':pipeline_version},sort_keys=True).encode()).hexdigest()[:10]
     cache_root=processed/'periodic'; cache_root.mkdir(parents=True,exist_ok=True)
     cached=None
@@ -57,8 +57,9 @@ def run_analysis(cfg, progress):
     for j,s in enumerate(starts):
         fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
     raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); baseline_floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean+baseline_offset),baseline_floor); dff=(raw_cycle-mean)/denominator;
-    spatial_window=int(round(cfg.get('spatial_window',cfg.get('spatial_sigma',0))))
-    if spatial_window > 1: dff=uniform_filter(dff,size=(1,spatial_window,spatial_window),mode='nearest')
+    spatial_sigma=float(cfg.get('spatial_sigma',cfg.get('spatial_window',0)))
+    spatial_radius=int(np.ceil(3*spatial_sigma))
+    if spatial_sigma > 0: dff=gaussian_filter(dff,sigma=(0,spatial_sigma,spatial_sigma),radius=(0,spatial_radius,spatial_radius),mode='nearest')
     if cfg['temporal']>1:
         if cfg['circular']:
             h=cfg['temporal']//2; p=np.concatenate([dff[-h:],dff,dff[:h]]); dff=np.stack([p[i:i+cfg['temporal']].mean(0) for i in range(len(dff))])
@@ -72,7 +73,7 @@ def run_analysis(cfg, progress):
         ds=cfg['downsample']; h,w=dff.shape[1]//ds,dff.shape[2]//ds; dff=dff[:,:h*ds,:w*ds].reshape(len(dff),h,ds,w,ds).mean((2,4)); raw_cycle=raw_cycle[:,:h*ds,:w*ds].reshape(len(raw_cycle),h,ds,w,ds).mean((2,4))
     freq=np.fft.rfftfreq(len(dff),1/fs); ft=np.fft.rfft(dff,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(ft[k]); phase=np.angle(ft[k]); power=amp**2; f0=abs(ft[0])**2; spectrum=np.mean(abs(ft)**2,axis=(1,2));
     existing_numbers=[int(p.name.split('_',1)[0]) for p in cache_root.iterdir() if p.is_dir() and p.name.split('_',1)[0].isdigit()]
-    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'resolved_spatial_window':spatial_window,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
