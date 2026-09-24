@@ -3,6 +3,7 @@
 import json, os, sys
 from pathlib import Path
 import numpy as np
+from PIL import Image
 from PySide6.QtCore import QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox)
@@ -53,7 +54,7 @@ class MainWindow(QMainWindow):
         for view,name in ((self.power_view,'power_over_f0_map.png'),(self.phase_view,'phase_map.png')):
             path=run/name
             if path.exists() and view is self.phase_view and self.phase_scale.isChecked() and (run/'fft_maps.npz').exists():
-                rgb=iio.imread(path)[...,:3].astype(float); power=np.load(run/'fft_maps.npz')['power_over_f0']; scale=np.clip((power-np.percentile(power,self.power_low.value()))/max(np.percentile(power,self.power_high.value())-np.percentile(power,self.power_low.value()),1e-9),0,1); rgb=(rgb*scale[...,None]).astype('uint8'); h,w=rgb.shape[:2]; q=QImage(rgb.data,w,h,rgb.strides[0],QImage.Format_RGB888); view.view.setPixmap(QPixmap.fromImage(q).scaled(560,360,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+                rgb=iio.imread(path)[...,:3].astype(float); power=np.load(run/'fft_maps.npz')['power_over_f0']; scale=np.clip((power-np.percentile(power,self.power_low.value()))/max(np.percentile(power,self.power_high.value())-np.percentile(power,self.power_low.value()),1e-9),0,1); scale=np.asarray(Image.fromarray(scale.astype('float32'),mode='F').resize((rgb.shape[1],rgb.shape[0]),Image.Resampling.BILINEAR)); rgb=(rgb*scale[...,None]).astype('uint8'); h,w=rgb.shape[:2]; q=QImage(rgb.data,w,h,rgb.strides[0],QImage.Format_RGB888); view.view.setPixmap(QPixmap.fromImage(q).scaled(560,360,Qt.KeepAspectRatio,Qt.SmoothTransformation))
             else: view.view.setPixmap(QPixmap(str(path)).scaled(view.view.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation) if path.exists() else QPixmap())
             view.view.setText('' if path.exists() else 'Missing output')
         mean=run/'average_cycle_raw.npy'; self.mean_view.view.setPixmap(self.array_pixmap(mean, self.power_low.value(), self.power_high.value()) if mean.exists() else QPixmap()); self.mean_view.view.setText('' if mean.exists() else 'Missing output'); self.refresh_movie()
