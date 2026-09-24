@@ -49,7 +49,7 @@ class MainWindow(QMainWindow):
     def show_condition(self,row):
         if 0<=row<len(self.conditions): self.info.setPlainText(json.dumps(self.conditions[row],indent=2))
     def refresh_runs(self,p):
-        self.runs=sorted((p/'periodic').glob('run_*')) if (p/'periodic').exists() else []
+        self.runs=sorted((x for x in (p/'periodic').iterdir() if x.is_dir()),key=lambda x:x.name) if (p/'periodic').exists() else []
         self.runsbox.clear(); self.runsbox.addItems([x.name for x in self.runs]); self.run_dropdown.clear(); self.run_dropdown.addItems([x.name for x in self.runs])
         QTimer.singleShot(0,lambda: self.show_output_run(self.run_dropdown.currentIndex()))
     def on_tab_changed(self,index):
