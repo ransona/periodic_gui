@@ -47,7 +47,10 @@ def run_analysis(cfg, progress):
     for j,s in enumerate(starts):
         fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
     raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); dff=(raw_cycle-mean)/(mean+baseline_offset);
-    if cfg['spatial_sigma']>0: dff=gaussian_filter(dff,(0,cfg['spatial_sigma'],cfg['spatial_sigma']),radius=(0,cfg['spatial_radius'],cfg['spatial_radius']),mode='nearest')
+    spatial_radius=0
+    if cfg['spatial_sigma']>0:
+        spatial_radius=int(np.ceil(3*cfg['spatial_sigma']))
+        dff=gaussian_filter(dff,(0,cfg['spatial_sigma'],cfg['spatial_sigma']),radius=(0,spatial_radius,spatial_radius),mode='nearest')
     if cfg['temporal']>1:
         if cfg['circular']:
             h=cfg['temporal']//2; p=np.concatenate([dff[-h:],dff,dff[:h]]); dff=np.stack([p[i:i+cfg['temporal']].mean(0) for i in range(len(dff))])
@@ -60,7 +63,7 @@ def run_analysis(cfg, progress):
     if cfg['downsample']>1:
         ds=cfg['downsample']; h,w=dff.shape[1]//ds,dff.shape[2]//ds; dff=dff[:,:h*ds,:w*ds].reshape(len(dff),h,ds,w,ds).mean((2,4)); raw_cycle=raw_cycle[:,:h*ds,:w*ds].reshape(len(raw_cycle),h,ds,w,ds).mean((2,4))
     freq=np.fft.rfftfreq(len(dff),1/fs); ft=np.fft.rfft(dff,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(ft[k]); phase=np.angle(ft[k]); power=amp**2; f0=abs(ft[0])**2; spectrum=np.mean(abs(ft)**2,axis=(1,2));
-    out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'pipeline_version':pipeline_version,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'pipeline_version':pipeline_version,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
