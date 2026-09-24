@@ -38,7 +38,7 @@ class MainWindow(QMainWindow):
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def contrast_slider(self,value): w=QSlider(Qt.Horizontal); w.setRange(0,100); w.setValue(value); w.valueChanged.connect(lambda _: self.refresh_preview()); return w
     def panel(self,title):
-        box=QGroupBox(title); layout=QVBoxLayout(box); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(420,260); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label); box.view=label; return box
+        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(360,360); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,1); box.view=label; return box
     def load(self):
         try:
             p,r,s,c=experiment_info(self.user.currentText(),self.exp.currentText()); self.sources.clear(); self.sources.addItems(s); self.conditions=c; self.conds.clear(); self.conds.addItems([f'{i+1}: x={x.get("F1_x")} y={x.get("F1_y")} stim={x.get("stim")}' for i,x in enumerate(c)]); self.info.setPlainText(f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}'); self.refresh_runs(p); self.status.setText('Experiment loaded.')
@@ -69,38 +69,18 @@ class MainWindow(QMainWindow):
         run=self.output_selected_run()
         if not run: return
         name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; path=run/name
-        if path.exists(): self.video_cache[name]=np.load(path); self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.next_video_frame()
+        if path.exists(): self.video_cache[name]=np.load(path); self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.next_video_frame()
+        else: self.movie_view.view.setPixmap(QPixmap()); self.movie_view.view.setText(f'Missing {name}')
     def seek_video(self,value): self.video_index=value; self.next_video_frame()
     def next_video_frame(self):
         run=self.output_selected_run(); name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
         if arr is None or len(arr)==0: return
-        self.video_index=min(self.video_index,len(arr)-1); image=arr[self.video_index].astype(float); lo,hi=np.percentile(image,[self.power_low.value(),self.power_high.value()]); image=np.clip((image-lo)/max(hi-lo,1e-9)*255,0,255).astype('uint8'); h,w=image.shape; q=QImage(image.data,w,h,image.strides[0],QImage.Format_Grayscale8); self.movie_view.view.setPixmap(QPixmap.fromImage(q).scaled(560,360,Qt.KeepAspectRatio,Qt.SmoothTransformation)); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False)
-    def preview_figure(self,item,previous=None):
-        path=self.output_path(item)
-        if not path: return
-        self.preview.show(); self.output_details.setPlainText(str(path)); self.refresh_preview()
-        if path.suffix.lower() == '.svg': self.preview.setText('SVG figure selected. Use “Open selected file” to view it.')
-        else:
-            self.preview.setText(''); self.refresh_preview()
-    def select_video(self,item,previous=None):
-        path=self.output_path(item)
-        if path and path.suffix.lower()=='.mp4': self.preview.show(); self.video_frames=iio.imiter(path,index=None); self.video_index=0; self.output_details.setPlainText(str(path)); self.play_btn.setText('Play')
+        self.video_index=min(self.video_index,len(arr)-1); image=arr[self.video_index].astype(float); lo,hi=np.percentile(image,[self.power_low.value(),self.power_high.value()]); image=np.clip((image-lo)/max(hi-lo,1e-9)*255,0,255).astype('uint8'); h,w=image.shape; q=QImage(image.data,w,h,image.strides[0],QImage.Format_Grayscale8); self.movie_view.view.setPixmap(QPixmap.fromImage(q).scaled(360,360,Qt.KeepAspectRatio,Qt.SmoothTransformation)); self.movie_view.view.setText(''); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
     def refresh_preview(self):
         if hasattr(self,'current_run'): self.populate_outputs(self.current_run)
     def toggle_video(self):
         if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
         else: self.video_timer.start(100); self.play_btn.setText('Pause')
-    def next_video_frame(self):
-        if self.video_frames is None: return
-        try: frame=next(self.video_frames)
-        except StopIteration: self.video_frames=iio.imiter(self.output_path(self.video_list.currentItem()),index=None); frame=next(self.video_frames)
-        frame=frame.astype('uint8'); h,w=frame.shape[:2]; image=QImage(frame.data,w,h,frame.strides[0],QImage.Format_RGB888); self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
-    def open_selected_output(self):
-        item=self.figure_list.currentItem() or self.video_list.currentItem(); path=self.output_path(item)
-        if path: QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-    def open_output_folder(self):
-        run=self.selected_run()
-        if run: QDesktopServices.openUrl(QUrl.fromLocalFile(str(run)))
     def run(self):
         if not self.exp.currentText(): return
         source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'spatial_radius':self.radius.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_offset':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(lambda d,t,k:(self.progress.setMaximum(t),self.progress.setValue(d),self.status.setText(f'{k}: {d}/{t}'))); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
