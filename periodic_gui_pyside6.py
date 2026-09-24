@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from matplotlib import colormaps
-from PySide6.QtCore import QUrl, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
 import imageio.v3 as iio
@@ -37,7 +37,7 @@ class MainWindow(QMainWindow):
         for panel in (self.power_view,self.mean_view,self.movie_view): panel.low.valueChanged.connect(self.refresh_preview); panel.high.valueChanged.connect(self.refresh_preview)
         for widget in (self.phase_view.high_text,self.phase_view.high,self.phase_view.low,self.phase_view.low_text): widget.hide()
         phase_controls=QHBoxLayout(); self.phase_scale=QCheckBox('Scale brightness by power'); self.phase_scale.toggled.connect(self.refresh_preview); phase_controls.addWidget(self.phase_scale); self.phase_view.panel_layout.addLayout(phase_controls)
-        controls=QHBoxLayout(); self.raw_switch=QCheckBox('Show raw movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); self.fps=QSpinBox(); self.fps.setRange(1,240); self.fps.setValue(60); self.fps.valueChanged.connect(self.update_fps); controls.addWidget(self.raw_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider,1); controls.addWidget(QLabel('FPS')); controls.addWidget(self.fps); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); self.movie_view.panel_layout.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.video_timer.timeout.connect(self.next_video_frame)
+        controls=QHBoxLayout(); self.raw_switch=QCheckBox('Show raw movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); self.fps=QSpinBox(); self.fps.setRange(1,240); self.fps.setValue(60); self.fps.valueChanged.connect(self.update_fps); controls.addWidget(self.raw_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider,1); controls.addWidget(QLabel('FPS')); controls.addWidget(self.fps); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); self.movie_view.panel_layout.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.playback_clock=QElapsedTimer(); self.playback_start_index=0; self.video_timer.timeout.connect(self.next_video_frame)
     def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def panel(self,title,color_label):
@@ -99,11 +99,15 @@ class MainWindow(QMainWindow):
             if name not in self.video_cache: self.video_cache[name]=np.load(path)
             self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.update_movie_range(); self.next_video_frame()
         else: self.movie_view.view.setPixmap(QPixmap()); self.movie_view.view.setText(f'Missing {name}')
-    def seek_video(self,value): self.video_index=value; self.next_video_frame()
+    def seek_video(self,value):
+        self.video_index=value
+        if self.video_timer.isActive(): self.playback_start_index=value; self.playback_clock.restart()
+        self.next_video_frame()
     def next_video_frame(self):
         run=self.output_selected_run(); name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
         if arr is None or len(arr)==0: return
-        self.video_index=min(self.video_index,len(arr)-1); lo,hi=self.movie_range; movie_norm=np.clip((arr[self.video_index]-lo)/max(hi-lo,1e-12),0,1); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
+        if self.video_timer.isActive(): self.video_index=(self.playback_start_index+int(self.playback_clock.elapsed()*self.fps.value()/1000))%len(arr)
+        self.video_index=min(self.video_index,len(arr)-1); lo,hi=self.movie_range; movie_norm=np.clip((arr[self.video_index]-lo)/max(hi-lo,1e-12),0,1); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False)
     def update_movie_range(self):
         name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
         if arr is None: return
@@ -115,9 +119,9 @@ class MainWindow(QMainWindow):
         if hasattr(self,'video_cache') and self.video_cache: self.update_movie_range(); self.next_video_frame()
     def toggle_video(self):
         if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
-        else: self.video_timer.start(max(1,round(1000/self.fps.value()))); self.play_btn.setText('Pause')
+        else: self.playback_start_index=self.video_index; self.playback_clock.start(); self.video_timer.start(10); self.play_btn.setText('Pause')
     def update_fps(self):
-        if self.video_timer.isActive(): self.video_timer.start(max(1,round(1000/self.fps.value())))
+        if self.video_timer.isActive(): self.playback_start_index=self.video_index; self.playback_clock.restart()
     def resizeEvent(self,event):
         super().resizeEvent(event); QTimer.singleShot(0,self.refresh_output_layout)
     def refresh_output_layout(self):
