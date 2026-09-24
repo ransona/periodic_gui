@@ -31,7 +31,7 @@ class MainWindow(QMainWindow):
         split=QSplitter(Qt.Horizontal); analysis_outer.addWidget(split); left=QWidget(); ll=QVBoxLayout(left); self.sources=QListWidget(); self.conds=QListWidget(); self.runsbox=QListWidget(); self.conds.currentRowChanged.connect(self.show_condition); self.runsbox.currentRowChanged.connect(self.show_run); ll.addWidget(QLabel('Recording sources')); ll.addWidget(self.sources); ll.addWidget(QLabel('Stimulus conditions')); ll.addWidget(self.conds); ll.addWidget(QLabel('Cached runs')); ll.addWidget(self.runsbox); split.addWidget(left)
         right=QWidget(); rl=QVBoxLayout(right); self.info=QTextEdit(); self.info.setReadOnly(True); rl.addWidget(self.info,1); settings=QGroupBox('Analysis settings'); form=QFormLayout(settings); self.period=self.ds(5); self.duration=self.ds(300); self.exclude=self.ds(0); self.frequency=self.ds(0); self.sigma=self.ds(0); self.temporal=self.ispin(1); self.detrend=self.ds(30); self.downsample=self.ispin(1); self.circular=QComboBox(); self.circular.addItems(['Circular','Non-circular']);
         for label,w in [('Stimulus period (s)',self.period),('Stimulus duration (s)',self.duration),('Exclude initial stimulus (s)',self.exclude),('Analysis frequency (Hz; 0=period)',self.frequency),('Spatial Gaussian sigma',self.sigma),('Temporal smoothing (frames)',self.temporal),('Detrend window (s; 0=off)',self.detrend),('Spatial downsample factor',self.downsample),('Temporal boundary',self.circular)]: form.addRow(label,w)
-        self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
+        self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); clear_all=QPushButton('Clear all runs'); clear_all.clicked.connect(self.clear_all_runs); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(clear_all); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
         outputs=QWidget(); self.tabs.addTab(outputs,'Outputs'); ol=QVBoxLayout(outputs)
         self.output_grid=QGridLayout(); self.output_grid.setHorizontalSpacing(6); self.output_grid.setVerticalSpacing(6); self.output_grid.setColumnStretch(0,1); self.output_grid.setColumnStretch(1,1); self.output_grid.setRowStretch(0,1); self.output_grid.setRowStretch(1,1); ol.addLayout(self.output_grid,1); self.power_view=self.panel('Power map','ΔF/F'); self.phase_view=self.panel('Preferred phase','Phase (rad)'); self.mean_view=self.panel('Mean frame','Pixel'); self.movie_view=self.panel('Average cycle','ΔF/F'); self.output_grid.addWidget(self.power_view,0,0); self.output_grid.addWidget(self.phase_view,0,1); self.output_grid.addWidget(self.mean_view,1,0); self.output_grid.addWidget(self.movie_view,1,1)
         for panel in (self.power_view,self.mean_view,self.movie_view): panel.low.valueChanged.connect(self.refresh_preview); panel.high.valueChanged.connect(self.refresh_preview)
@@ -139,6 +139,15 @@ class MainWindow(QMainWindow):
         run=self.selected_run()
         if run and QMessageBox.question(self,'Delete run',f'Delete {run.name}?')==QMessageBox.Yes:
             import shutil; shutil.rmtree(run); self.refresh_runs(run.parent.parent)
+    def clear_all_runs(self):
+        if not self.runs: return
+        count=len(self.runs)
+        if QMessageBox.question(self,'Clear all cached runs',f'Permanently delete all {count} cached runs for this experiment?') != QMessageBox.Yes: return
+        import shutil
+        cache_root=self.runs[0].parent
+        for run in self.runs: shutil.rmtree(run)
+        self.refresh_runs(cache_root.parent)
+        self.status.setText(f'Cleared {count} cached runs.')
     def open_run(self):
         run=self.selected_run()
         if run: os.system(f'xdg-open "{run}"')
