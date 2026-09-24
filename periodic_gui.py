@@ -34,7 +34,8 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
-    run_hash=hashlib.sha1(json.dumps(cfg,sort_keys=True).encode()).hexdigest()[:10]
+    pipeline_version=2
+    run_hash=hashlib.sha1(json.dumps({**cfg,'pipeline_version':pipeline_version},sort_keys=True).encode()).hexdigest()[:10]
     cached=processed/'periodic'/f'run_{run_hash}'
     required_cache = ['config.json','fft_maps.npz','spectrum.npz','average_cycle_raw.npy','average_cycle_dff.npy','average_cycle_dff.mp4','phase_map.png','power_over_f0_map.png','spectrum_0to1hz.png']
     if all((cached/name).exists() for name in required_cache):
@@ -51,11 +52,15 @@ def run_analysis(cfg, progress):
         if cfg['circular']:
             h=cfg['temporal']//2; p=np.concatenate([dff[-h:],dff,dff[:h]]); dff=np.stack([p[i:i+cfg['temporal']].mean(0) for i in range(len(dff))])
         else: dff=uniform_filter1d(dff,size=cfg['temporal'],axis=0,mode='nearest')
-    if cfg['detrend']>0: dff-=uniform_filter1d(dff,size=max(3,int(round(cfg['detrend']*fs))),axis=0,mode='nearest')
+    # A one-cycle average is often shorter than the requested trend window.
+    # Skipping an overlong edge-padded trend estimate avoids corrupting the
+    # first and last cycle frames; shorter windows wrap at the cycle boundary.
+    detrend_frames=max(3,int(round(cfg['detrend']*fs)))
+    if cfg['detrend']>0 and detrend_frames < len(dff): dff-=uniform_filter1d(dff,size=detrend_frames,axis=0,mode='wrap')
     if cfg['downsample']>1:
         ds=cfg['downsample']; h,w=dff.shape[1]//ds,dff.shape[2]//ds; dff=dff[:,:h*ds,:w*ds].reshape(len(dff),h,ds,w,ds).mean((2,4)); raw_cycle=raw_cycle[:,:h*ds,:w*ds].reshape(len(raw_cycle),h,ds,w,ds).mean((2,4))
     freq=np.fft.rfftfreq(len(dff),1/fs); ft=np.fft.rfft(dff,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(ft[k]); phase=np.angle(ft[k]); power=amp**2; f0=abs(ft[0])**2; spectrum=np.mean(abs(ft)**2,axis=(1,2));
-    out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'pipeline_version':pipeline_version,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
