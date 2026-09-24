@@ -4,9 +4,10 @@ import json, os, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from matplotlib import colormaps
 from PySide6.QtCore import QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
 import imageio.v3 as iio
 from periodic_gui import experiment_info, run_analysis
 
@@ -32,13 +33,18 @@ class MainWindow(QMainWindow):
         for label,w in [('Stimulus period (s)',self.period),('Stimulus duration (s)',self.duration),('Exclude initial stimulus (s)',self.exclude),('Analysis frequency (Hz; 0=period)',self.frequency),('Spatial Gaussian sigma',self.sigma),('Gaussian radius',self.radius),('Temporal smoothing (frames)',self.temporal),('Detrend window (s; 0=off)',self.detrend),('Spatial downsample factor',self.downsample),('Temporal boundary',self.circular)]: form.addRow(label,w)
         self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
         outputs=QWidget(); self.tabs.addTab(outputs,'Outputs'); ol=QVBoxLayout(outputs); self.output_run=QLabel('No cached run selected.'); ol.addWidget(self.output_run)
-        self.output_grid=QGridLayout(); ol.addLayout(self.output_grid,1); self.power_view=self.panel('Power map'); self.phase_view=self.panel('Phase map'); self.mean_view=self.panel('Mean frame'); self.movie_view=self.panel('Average cycle'); self.output_grid.addWidget(self.power_view,0,0); self.output_grid.addWidget(self.phase_view,0,1); self.output_grid.addWidget(self.mean_view,1,0); self.output_grid.addWidget(self.movie_view,1,1)
+        self.output_grid=QGridLayout(); self.output_grid.setHorizontalSpacing(6); self.output_grid.setVerticalSpacing(6); self.output_grid.setColumnStretch(0,1); self.output_grid.setColumnStretch(1,1); self.output_grid.setRowStretch(0,1); self.output_grid.setRowStretch(1,1); ol.addLayout(self.output_grid,1); self.power_view=self.panel('Power / F0'); self.phase_view=self.panel('Preferred phase'); self.mean_view=self.panel('Mean frame'); self.movie_view=self.panel('Average cycle'); self.output_grid.addWidget(self.power_view,0,0); self.output_grid.addWidget(self.phase_view,0,1); self.output_grid.addWidget(self.mean_view,1,0); self.output_grid.addWidget(self.movie_view,1,1)
         controls=QHBoxLayout(); self.power_low=self.contrast_slider(5); self.power_high=self.contrast_slider(95); self.phase_scale=QCheckBox('Scale phase brightness by power'); self.phase_scale.toggled.connect(self.refresh_preview); self.raw_switch=QCheckBox('Show raw movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); controls.addWidget(QLabel('Power low')); controls.addWidget(self.power_low); controls.addWidget(QLabel('high')); controls.addWidget(self.power_high); controls.addWidget(self.phase_scale); controls.addWidget(self.raw_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); ol.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.video_timer.timeout.connect(self.next_video_frame)
     def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
-    def contrast_slider(self,value): w=QSlider(Qt.Horizontal); w.setRange(0,100); w.setValue(value); w.valueChanged.connect(lambda _: self.refresh_preview()); return w
+    def contrast_slider(self,value): w=QSlider(Qt.Horizontal); w.setRange(0,100); w.setValue(value); w.valueChanged.connect(lambda _: self.enforce_and_refresh()); return w
+    def enforce_and_refresh(self):
+        if hasattr(self,'power_low') and hasattr(self,'power_high') and self.power_low.value() >= self.power_high.value():
+            if self.sender() is self.power_low: self.power_high.setValue(min(100,self.power_low.value()+1))
+            else: self.power_low.setValue(max(0,self.power_high.value()-1))
+        self.refresh_preview()
     def panel(self,title):
-        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(180,180); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,1); box.view=label; return box
+        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setFixedSize(300,300); label.setSizePolicy(QSizePolicy.Fixed,QSizePolicy.Fixed); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,0,Qt.AlignCenter); box.view=label; return box
     def load(self):
         try:
             p,r,s,c=experiment_info(self.user.currentText(),self.exp.currentText()); self.sources.clear(); self.sources.addItems(s); self.conditions=c; self.conds.clear(); self.conds.addItems([f'{i+1}: x={x.get("F1_x")} y={x.get("F1_y")} stim={x.get("stim")}' for i,x in enumerate(c)]); self.info.setPlainText(f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}'); self.refresh_runs(p); self.status.setText('Experiment loaded.')
@@ -50,14 +56,23 @@ class MainWindow(QMainWindow):
         if 0<=row<len(self.runs):
             f=self.runs[row]/'config.json'; self.info.setPlainText(f.read_text() if f.exists() else 'No configuration file.'); self.populate_outputs(self.runs[row])
     def populate_outputs(self,run):
-        self.output_run.setText(f'Outputs for {run.name}'); self.current_run=run; self.video_cache={}
-        for view,name in ((self.power_view,'power_over_f0_map.png'),(self.phase_view,'phase_map.png')):
-            path=run/name
-            if path.exists() and view is self.phase_view and self.phase_scale.isChecked() and (run/'fft_maps.npz').exists():
-                rgb=iio.imread(path)[...,:3].astype(float); power=np.load(run/'fft_maps.npz')['power_over_f0']; scale=np.clip((power-np.percentile(power,self.power_low.value()))/max(np.percentile(power,self.power_high.value())-np.percentile(power,self.power_low.value()),1e-9),0,1); scale=np.asarray(Image.fromarray(scale.astype('float32'),mode='F').resize((rgb.shape[1],rgb.shape[0]),Image.Resampling.BILINEAR)); rgb=(rgb*scale[...,None]).astype('uint8'); h,w=rgb.shape[:2]; q=QImage(rgb.data,w,h,rgb.strides[0],QImage.Format_RGB888); view.view.setPixmap(QPixmap.fromImage(q).scaled(560,360,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-            else: view.view.setPixmap(QPixmap(str(path)).scaled(view.view.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation) if path.exists() else QPixmap())
-            view.view.setText('' if path.exists() else 'Missing output')
-        mean=run/'average_cycle_raw.npy'; self.mean_view.view.setPixmap(self.array_pixmap(mean, self.power_low.value(), self.power_high.value()) if mean.exists() else QPixmap()); self.mean_view.view.setText('' if mean.exists() else 'Missing output'); self.refresh_movie()
+        self.output_run.setText(f'Outputs for {run.name}'); self.current_run=run; self.video_cache={}; self.video_index=0
+        maps=run/'fft_maps.npz'; raw=run/'average_cycle_raw.npy'
+        if not maps.exists() or not raw.exists():
+            for view in (self.power_view,self.phase_view,self.mean_view,self.movie_view): view.view.setPixmap(QPixmap()); view.view.setText('Incomplete cached output')
+            return
+        fft=np.load(maps); self.power_data=fft['power_over_f0']; self.phase_data=fft['phase']; self.mean_data=np.load(raw).mean(axis=0)
+        self.render_static_outputs(); self.refresh_movie()
+    def set_image(self,view,image):
+        image=np.ascontiguousarray(image); h,w=image.shape[:2]; fmt=QImage.Format_RGB888 if image.ndim==3 else QImage.Format_Grayscale8; q=QImage(image.data,w,h,image.strides[0],fmt); view.view.setPixmap(QPixmap.fromImage(q).scaled(300,300,Qt.KeepAspectRatio,Qt.SmoothTransformation)); view.view.setText('')
+    def normalize(self,data,low,high):
+        lo,hi=np.percentile(data,[low,high]); return np.clip((data-lo)/max(hi-lo,1e-12),0,1)
+    def render_static_outputs(self):
+        power_norm=self.normalize(self.power_data,self.power_low.value(),self.power_high.value()); self.set_image(self.power_view,(colormaps['magma'](power_norm)[...,:3]*255).astype('uint8'))
+        phase_rgb=(colormaps['hsv']((self.phase_data+np.pi)/(2*np.pi))[...,:3]*255)
+        if self.phase_scale.isChecked(): phase_rgb*=power_norm[...,None]
+        self.set_image(self.phase_view,phase_rgb.astype('uint8'))
+        self.set_image(self.mean_view,(self.normalize(self.mean_data,5,95)*255).astype('uint8'))
     def show_output_run(self,row):
         if 0<=row<len(self.runs): self.populate_outputs(self.runs[row])
     def output_selected_run(self): return self.runs[self.run_dropdown.currentIndex()] if 0<=self.run_dropdown.currentIndex()<len(self.runs) else None
@@ -69,15 +84,17 @@ class MainWindow(QMainWindow):
         run=self.output_selected_run()
         if not run: return
         name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; path=run/name
-        if path.exists(): self.video_cache[name]=np.load(path); self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.next_video_frame()
+        if path.exists():
+            if name not in self.video_cache: self.video_cache[name]=np.load(path)
+            self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.next_video_frame()
         else: self.movie_view.view.setPixmap(QPixmap()); self.movie_view.view.setText(f'Missing {name}')
     def seek_video(self,value): self.video_index=value; self.next_video_frame()
     def next_video_frame(self):
         run=self.output_selected_run(); name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
         if arr is None or len(arr)==0: return
-        self.video_index=min(self.video_index,len(arr)-1); image=arr[self.video_index].astype(float); lo,hi=np.percentile(image,[self.power_low.value(),self.power_high.value()]); image=np.clip((image-lo)/max(hi-lo,1e-9)*255,0,255).astype('uint8'); h,w=image.shape; q=QImage(image.data,w,h,image.strides[0],QImage.Format_Grayscale8); self.movie_view.view.setPixmap(QPixmap.fromImage(q).scaled(360,360,Qt.KeepAspectRatio,Qt.SmoothTransformation)); self.movie_view.view.setText(''); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
+        self.video_index=min(self.video_index,len(arr)-1); self.set_image(self.movie_view,(self.normalize(arr[self.video_index],5,95)*255).astype('uint8')); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
     def refresh_preview(self):
-        if hasattr(self,'current_run'): self.populate_outputs(self.current_run)
+        if hasattr(self,'power_data'): self.render_static_outputs()
     def toggle_video(self):
         if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
         else: self.video_timer.start(100); self.play_btn.setText('Pause')
