@@ -9,7 +9,7 @@ from PySide6.QtCore import QElapsedTimer, QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
 import imageio.v3 as iio
-from periodic_gui import experiment_info, run_analysis
+from periodic_gui import experiment_info, generate_complete_dff, run_analysis
 
 
 class AnalysisWorker(QThread):
@@ -17,6 +17,14 @@ class AnalysisWorker(QThread):
     def __init__(self, cfg): super().__init__(); self.cfg=cfg
     def run(self):
         try: out=run_analysis(self.cfg, lambda done,total,kind:self.progress.emit(done,total,kind)); self.finished_run.emit(str(out))
+        except Exception as e: self.failed.emit(str(e))
+
+
+class CompleteMovieWorker(QThread):
+    progress = Signal(int, int, str); finished_run = Signal(str); failed = Signal(str)
+    def __init__(self,cfg,out): super().__init__(); self.cfg=cfg; self.out=out
+    def run(self):
+        try: generate_complete_dff(self.cfg,self.out,lambda done,total,stage:self.progress.emit(done,total,stage)); self.finished_run.emit(str(self.out))
         except Exception as e: self.failed.emit(str(e))
 
 
@@ -32,12 +40,13 @@ class MainWindow(QMainWindow):
         right=QWidget(); rl=QVBoxLayout(right); self.info=QTextEdit(); self.info.setReadOnly(True); rl.addWidget(self.info,1); settings=QGroupBox('Analysis settings'); form=QFormLayout(settings); self.period=self.ds(5); self.duration=self.ds(300); self.exclude=self.ds(0); self.frequency=self.ds(0); self.minimum_video_value=self.ds(10); self.sigma=self.ds(5); self.temporal=self.ispin(5); self.detrend=self.ds(30); self.downsample=self.ispin(1); self.circular=QComboBox(); self.circular.addItems(['Circular','Non-circular']);
         for label,w in [('Stimulus period (s)',self.period),('Stimulus duration (s)',self.duration),('Exclude initial stimulus (s)',self.exclude),('Analysis frequency (Hz; 0=period)',self.frequency),('Minimum video value after offset',self.minimum_video_value),('Spatial Gaussian sigma (pixels)',self.sigma),('Temporal smoothing (frames)',self.temporal),('Detrend window (s; 0=off)',self.detrend),('Spatial downsample factor',self.downsample),('Temporal boundary',self.circular)]: form.addRow(label,w)
         self.run_btn=QPushButton('Run FFT analysis'); self.run_btn.setObjectName('run'); self.run_btn.clicked.connect(self.run); form.addRow('',self.run_btn); rl.addWidget(settings); self.progress=QProgressBar(); rl.addWidget(self.progress); self.status=QLabel('Load an experiment to begin.'); rl.addWidget(self.status); actions=QHBoxLayout(); rename=QPushButton('Rename run'); rename.clicked.connect(self.rename); delete=QPushButton('Delete run'); delete.clicked.connect(self.delete); clear_all=QPushButton('Clear all runs'); clear_all.clicked.connect(self.clear_all_runs); openb=QPushButton('Open run folder'); openb.clicked.connect(self.open_run); actions.addWidget(rename); actions.addWidget(delete); actions.addWidget(clear_all); actions.addWidget(openb); actions.addStretch(); rl.addLayout(actions); split.addWidget(right); split.setSizes([350,900])
+        self.complete_btn=QPushButton('Generate complete DFF movie'); self.complete_btn.clicked.connect(self.generate_complete_movie); form.addRow('',self.complete_btn)
         outputs=QWidget(); self.tabs.addTab(outputs,'Outputs'); ol=QVBoxLayout(outputs)
         self.output_grid=QGridLayout(); self.output_grid.setHorizontalSpacing(6); self.output_grid.setVerticalSpacing(6); self.output_grid.setColumnStretch(0,1); self.output_grid.setColumnStretch(1,1); self.output_grid.setRowStretch(0,1); self.output_grid.setRowStretch(1,1); ol.addLayout(self.output_grid,1); self.power_view=self.panel('Power map','ΔF/F'); self.phase_view=self.panel('Preferred phase','Phase (rad)'); self.mean_view=self.panel('Mean frame','Pixel'); self.movie_view=self.panel('Average cycle','ΔF/F'); self.output_grid.addWidget(self.power_view,0,0); self.output_grid.addWidget(self.phase_view,0,1); self.output_grid.addWidget(self.mean_view,1,0); self.output_grid.addWidget(self.movie_view,1,1)
         for panel in (self.power_view,self.mean_view,self.movie_view): panel.low.valueChanged.connect(self.refresh_preview); panel.high.valueChanged.connect(self.refresh_preview)
         for widget in (self.phase_view.high_text,self.phase_view.high,self.phase_view.low,self.phase_view.low_text): widget.hide()
         phase_controls=QHBoxLayout(); self.phase_scale=QCheckBox('Scale brightness by power'); self.phase_scale.toggled.connect(self.refresh_preview); phase_controls.addWidget(self.phase_scale); self.phase_view.panel_layout.addLayout(phase_controls)
-        controls=QHBoxLayout(); self.raw_switch=QCheckBox('Show raw movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); self.fps=QSpinBox(); self.fps.setRange(1,240); self.fps.setValue(60); self.fps.valueChanged.connect(self.update_fps); controls.addWidget(self.raw_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider,1); controls.addWidget(QLabel('FPS')); controls.addWidget(self.fps); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); self.movie_view.panel_layout.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.playback_clock=QElapsedTimer(); self.playback_start_index=0; self.video_timer.timeout.connect(self.next_video_frame)
+        controls=QHBoxLayout(); self.raw_switch=QCheckBox('Show raw movie'); self.complete_switch=QCheckBox('Show complete movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.complete_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); self.fps=QSpinBox(); self.fps.setRange(1,240); self.fps.setValue(60); self.fps.valueChanged.connect(self.update_fps); controls.addWidget(self.raw_switch); controls.addWidget(self.complete_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider,1); controls.addWidget(QLabel('FPS')); controls.addWidget(self.fps); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); self.movie_view.panel_layout.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.playback_clock=QElapsedTimer(); self.playback_start_index=0; self.video_timer.timeout.connect(self.next_video_frame)
     def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def panel(self,title,color_label):
@@ -70,6 +79,7 @@ class MainWindow(QMainWindow):
             f=self.runs[row]/'config.json'; self.info.setPlainText(f.read_text() if f.exists() else 'No configuration file.'); self.populate_outputs(self.runs[row])
     def populate_outputs(self,run):
         self.current_run=run; self.video_cache={}; self.video_index=0
+        config_path=run/'config.json'; self.current_run_config=json.loads(config_path.read_text()) if config_path.exists() else {}
         maps=run/'fft_maps.npz'; raw=run/'average_cycle_raw.npy'
         if not maps.exists() or not raw.exists():
             for view in (self.power_view,self.phase_view,self.mean_view,self.movie_view): view.view.setPixmap(QPixmap()); view.view.setText('Incomplete cached output')
@@ -105,7 +115,13 @@ class MainWindow(QMainWindow):
     def refresh_movie(self):
         run=self.output_selected_run()
         if not run: return
-        name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; path=run/name
+        if self.complete_switch.isChecked() and self.raw_switch.isChecked(): self.raw_switch.blockSignals(True); self.raw_switch.setChecked(False); self.raw_switch.blockSignals(False)
+        name=self.movie_name(); path=run/name
+        if name=='complete_dff.npy' and not path.exists():
+            if QMessageBox.question(self,'Generate complete movie','The complete DFF movie is not cached. Generate it now?')==QMessageBox.Yes:
+                self.complete_switch.blockSignals(True); self.complete_switch.setChecked(False); self.complete_switch.blockSignals(False); self.tabs.setCurrentIndex(0); self.generate_complete_movie()
+            else: self.complete_switch.blockSignals(True); self.complete_switch.setChecked(False); self.complete_switch.blockSignals(False)
+            return
         if path.exists():
             if name not in self.video_cache: self.video_cache[name]=np.load(path)
             self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.update_movie_range(); self.next_video_frame()
@@ -114,13 +130,14 @@ class MainWindow(QMainWindow):
         self.video_index=value
         if self.video_timer.isActive(): self.playback_start_index=value; self.playback_clock.restart()
         self.next_video_frame()
+    def movie_name(self): return 'complete_dff.npy' if self.complete_switch.isChecked() else ('average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy')
     def next_video_frame(self):
-        run=self.output_selected_run(); name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
+        run=self.output_selected_run(); name=self.movie_name(); arr=self.video_cache.get(name)
         if arr is None or len(arr)==0: return
         if self.video_timer.isActive(): self.video_index=(self.playback_start_index+int(self.playback_clock.elapsed()*self.fps.value()/1000))%len(arr)
-        self.video_index=min(self.video_index,len(arr)-1); lo,hi=self.movie_range; movie_norm=np.clip((arr[self.video_index]-lo)/max(hi-lo,1e-12),0,1); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False)
+        self.video_index=min(self.video_index,len(arr)-1); lo,hi=self.movie_range; movie_norm=np.clip((arr[self.video_index]-lo)/max(hi-lo,1e-12),0,1); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); duration=float(self.current_run_config.get('duration',5.0)) if name=='complete_dff.npy' else 5.0; self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*duration:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False)
     def update_movie_range(self):
-        name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
+        name=self.movie_name(); arr=self.video_cache.get(name)
         if arr is None: return
         low,high=self.movie_view.low.value(),self.movie_view.high.value()
         if low>=high: high=min(100,low+1); self.movie_view.high.setValue(high)
@@ -133,6 +150,21 @@ class MainWindow(QMainWindow):
         else: self.playback_start_index=self.video_index; self.playback_clock.start(); self.video_timer.start(10); self.play_btn.setText('Pause')
     def update_fps(self):
         if self.video_timer.isActive(): self.playback_start_index=self.video_index; self.playback_clock.restart()
+    def generate_complete_movie(self):
+        run=self.selected_run() or self.output_selected_run()
+        if not run:
+            QMessageBox.information(self,'No cached run','Run the FFT analysis first, then select its cached run.')
+            return
+        config_path=run/'config.json'
+        if not config_path.exists():
+            QMessageBox.warning(self,'Missing configuration','The selected cached run has no configuration file.')
+            return
+        cfg=json.loads(config_path.read_text()); self.complete_btn.setEnabled(False); self.status.setText('Preparing complete DFF movie…'); self.info.setPlainText('Preparing complete DFF movie…\n\nThe full trial is processed in chunks; baseline, detrending, and video writing will report progress here.')
+        self.complete_worker=CompleteMovieWorker(cfg,run); self.complete_worker.progress.connect(self.update_progress); self.complete_worker.finished_run.connect(self.complete_movie_done); self.complete_worker.failed.connect(self.complete_movie_failed); self.complete_worker.start()
+    def complete_movie_done(self,path):
+        self.complete_btn.setEnabled(True); self.status.setText('Complete DFF movie saved.'); self.populate_outputs(Path(path)); self.tabs.setCurrentIndex(1); self.complete_switch.setChecked(True)
+    def complete_movie_failed(self,message):
+        self.complete_btn.setEnabled(True); QMessageBox.critical(self,'Complete movie failed',message)
     def resizeEvent(self,event):
         super().resizeEvent(event); QTimer.singleShot(0,self.refresh_output_layout)
     def refresh_output_layout(self):
