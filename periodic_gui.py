@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv, hashlib, json, os, threading, queue
 from pathlib import Path
 import tkinter as tk
+from tkinter import simpledialog
 from tkinter import ttk, messagebox
 import numpy as np
 import scipy.io as sio
@@ -33,6 +34,12 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
+    run_hash=hashlib.sha1(json.dumps(cfg,sort_keys=True).encode()).hexdigest()[:10]
+    cached=processed/'periodic'/f'run_{run_hash}'
+    required_cache = ['config.json','fft_maps.npz','spectrum.npz','average_cycle_raw.npy','average_cycle_dff.npy','average_cycle_dff.mp4','phase_map.png','power_over_f0_map.png','spectrum_0to1hz.png']
+    if all((cached/name).exists() for name in required_cache):
+        progress(0, 0, 'cached')
+        return cached
     source=processed/cfg['source']; ops=np.load(source/'ops.npy',allow_pickle=True).item(); ly,lx=int(ops['Ly']),int(ops['Lx']); times=np.load(source/'timeline_frame_times.npy'); n=min(len(times),(source/'data.bin').stat().st_size//(2*ly*lx)); times=times[:n]; fs=1/float(np.median(np.diff(times))); movie=np.memmap(source/'data.bin',dtype=np.int16,mode='r',shape=(n,ly,lx))
     tl=sio.loadmat(raw/f"{cfg['experiment_id']}_Timeline.mat",simplify_cells=True)['timelineSession']; names=list(tl['chNames']); b=tl['daqData'][:,names.index('Bonvision')]; bt=tl['time']; th=(b.min()+b.max())/2; ix=np.where((b[1:]>th)&(b[:-1]<=th))[0]+1; onset=cfg.get('onset') or float(bt[ix[0]])
     period=float(cfg['period']); start=onset+float(cfg['exclude']); duration=float(cfg['duration'])-float(cfg['exclude']); ncyc=int(duration//period); ncycle=max(2,int(round(period*fs))); rel=np.arange(ncycle)/fs; starts=start+np.arange(ncyc)*period; starts=starts[starts+rel[-1]<=times[-1]]; raw_cycle=np.zeros((ncycle,ly,lx),np.float32)
@@ -48,7 +55,7 @@ def run_analysis(cfg, progress):
     if cfg['downsample']>1:
         ds=cfg['downsample']; h,w=dff.shape[1]//ds,dff.shape[2]//ds; dff=dff[:,:h*ds,:w*ds].reshape(len(dff),h,ds,w,ds).mean((2,4)); raw_cycle=raw_cycle[:,:h*ds,:w*ds].reshape(len(raw_cycle),h,ds,w,ds).mean((2,4))
     freq=np.fft.rfftfreq(len(dff),1/fs); ft=np.fft.rfft(dff,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(ft[k]); phase=np.angle(ft[k]); power=amp**2; f0=abs(ft[0])**2; spectrum=np.mean(abs(ft)**2,axis=(1,2));
-    run_hash=hashlib.sha1(json.dumps(cfg,sort_keys=True).encode()).hexdigest()[:10]; out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=processed/'periodic'/f'run_{run_hash}'; out.mkdir(parents=True,exist_ok=True); cfg={**cfg,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
@@ -68,7 +75,7 @@ class App(tk.Tk):
         ttk.Label(left,text='Experiment contents',style='CardTitle.TLabel').pack(anchor='w',padx=14,pady=(14,2)); ttk.Label(left,text='Recording sources',style='Muted.TLabel').pack(anchor='w',padx=14,pady=(8,2)); self.sources=tk.Listbox(left,height=7,width=35,relief='flat',highlightthickness=1,highlightcolor='#1d8f82',selectbackground='#bfe5df',selectforeground='#162534'); self.sources.pack(padx=14,fill='x'); ttk.Label(left,text='Stimulus conditions',style='Muted.TLabel').pack(anchor='w',padx=14,pady=(14,2)); self.conds=tk.Listbox(left,height=11,width=35,relief='flat',highlightthickness=1,highlightcolor='#1d8f82',selectbackground='#bfe5df',selectforeground='#162534'); self.conds.pack(padx=14,fill='x'); self.conds.bind('<<ListboxSelect>>',self.show_condition); ttk.Label(left,text='Cached runs',style='Muted.TLabel').pack(anchor='w',padx=14,pady=(14,2)); self.runsbox=tk.Listbox(left,height=7,width=35,relief='flat',highlightthickness=1,highlightcolor='#1d8f82',selectbackground='#bfe5df',selectforeground='#162534'); self.runsbox.pack(padx=14,pady=(0,14),fill='x'); self.runsbox.bind('<<ListboxSelect>>',self.show_run)
         ttk.Label(right,text='Analysis workspace',style='CardTitle.TLabel').pack(anchor='w',padx=16,pady=(14,2)); self.info=tk.Text(right,height=8,relief='flat',background='#f7fafb',foreground='#40515e',font=('DejaVu Sans Mono',9),padx=10,pady=8); self.info.pack(fill='x',padx=16,pady=(8,12)); form=ttk.LabelFrame(right,text='  Analysis settings  ',padding=12); form.pack(fill='x',padx=16,pady=(0,12)); self.fields={}; specs=[('period','Stimulus period (s)','5'),('duration','Stimulus duration (s)','300'),('exclude','Exclude initial stimulus time (s)','0'),('frequency','Analysis frequency (Hz)',''),('spatial_sigma','Gaussian sigma (pixels)','0'),('spatial_radius','Gaussian radius (pixels)','0'),('temporal','Temporal window (frames)','1'),('detrend','Detrend window (s)','30'),('downsample','Spatial downsample factor','1'),('baseline_floor','Baseline floor','100')]
         for i,(key,label,val) in enumerate(specs): self.fields[key]=self._entry(form,label,val,i%2*2,i//2)
-        self.circular=tk.BooleanVar(value=True); ttk.Checkbutton(form,text='Circular temporal smoothing',variable=self.circular).grid(row=5,column=0,columnspan=2,sticky='w',pady=(8,0)); ttk.Button(form,text='Run FFT analysis',style='Accent.TButton',command=self.run).grid(row=5,column=2,padx=8,pady=(8,0)); self.progress=ttk.Progressbar(right,mode='determinate'); self.progress.pack(fill='x',padx=16,pady=(4,2)); ttk.Label(right,text='Progress is reported by completed stimulus cycles; cached results are listed on the left.',style='Muted.TLabel').pack(anchor='w',padx=16); ttk.Button(right,text='Open selected run folder',command=self.open_run).pack(anchor='e',padx=16,pady=12)
+        self.circular=tk.BooleanVar(value=True); ttk.Checkbutton(form,text='Circular temporal smoothing',variable=self.circular).grid(row=5,column=0,columnspan=2,sticky='w',pady=(8,0)); ttk.Button(form,text='Run FFT analysis',style='Accent.TButton',command=self.run).grid(row=5,column=2,padx=8,pady=(8,0)); self.progress=ttk.Progressbar(right,mode='determinate'); self.progress.pack(fill='x',padx=16,pady=(4,2)); ttk.Label(right,text='Progress is reported by completed stimulus cycles; cached results are listed on the left.',style='Muted.TLabel').pack(anchor='w',padx=16); actions=ttk.Frame(right); actions.pack(anchor='e',padx=16,pady=12); ttk.Button(actions,text='Rename run',command=self.rename_run).pack(side='left',padx=4); ttk.Button(actions,text='Delete run',command=self.delete_run).pack(side='left',padx=4); ttk.Button(actions,text='Open selected run folder',command=self.open_run).pack(side='left',padx=4)
     def _entry(self,parent,label,value,col,row=0): ttk.Label(parent,text=label).grid(row=row,column=col,sticky='w'); e=ttk.Entry(parent,width=20); e.insert(0,value); e.grid(row=row+1,column=col, padx=4,pady=2); return e
     def load(self):
         try: p,r,s,c=experiment_info(self.user.get(),self.exp.get()); self.sources.delete(0,'end'); [self.sources.insert('end',x) for x in s]; self.conditions=c; self.conds.delete(0,'end'); [self.conds.insert('end',f"{i+1}: x={x.get('F1_x')} y={x.get('F1_y')} stim={x.get('stim')}") for i,x in enumerate(c)]; self.info.delete('1.0','end'); self.info.insert('end',f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}\n'); self.refresh_runs(p); self.status.config(text='Loaded')
@@ -95,6 +102,18 @@ class App(tk.Tk):
         except queue.Empty: self.after(100,self.poll)
     def open_run(self):
         if self.runsbox.curselection(): os.system(f'xdg-open "{self.runs[self.runsbox.curselection()[0]]}"')
+    def rename_run(self):
+        if not self.runsbox.curselection(): return
+        old=self.runs[self.runsbox.curselection()[0]]; name=simpledialog.askstring('Rename cached run','New display name:',initialvalue=old.name,parent=self)
+        if name and name != old.name:
+            new=old.parent/name
+            if new.exists(): messagebox.showerror('Rename failed','That run name already exists.'); return
+            old.rename(new); self.refresh_runs(old.parent.parent); self.status.config(text=f'Renamed to {name}')
+    def delete_run(self):
+        if not self.runsbox.curselection(): return
+        target=self.runs[self.runsbox.curselection()[0]]
+        if not messagebox.askyesno('Delete cached run',f'Delete {target.name}?',parent=self): return
+        import shutil; shutil.rmtree(target); self.refresh_runs(target.parent.parent); self.status.config(text='Cached run deleted')
 
 
 if __name__=='__main__': App().mainloop()
