@@ -9,6 +9,8 @@ from tkinter import ttk, messagebox
 import numpy as np
 import scipy.io as sio
 from scipy.ndimage import uniform_filter, uniform_filter1d
+import matplotlib
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import imageio.v2 as imageio
 
