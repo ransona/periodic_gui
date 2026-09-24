@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
             else: self.power_low.setValue(max(0,self.power_high.value()-1))
         self.refresh_preview()
     def panel(self,title):
-        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setFixedSize(300,300); label.setSizePolicy(QSizePolicy.Fixed,QSizePolicy.Fixed); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,0,Qt.AlignCenter); box.view=label; return box
+        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(40,40); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,1); box.view=label; return box
     def load(self):
         try:
             p,r,s,c=experiment_info(self.user.currentText(),self.exp.currentText()); self.sources.clear(); self.sources.addItems(s); self.conditions=c; self.conds.clear(); self.conds.addItems([f'{i+1}: x={x.get("F1_x")} y={x.get("F1_y")} stim={x.get("stim")}' for i,x in enumerate(c)]); self.info.setPlainText(f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}'); self.refresh_runs(p); self.status.setText('Experiment loaded.')
@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
         fft=np.load(maps); self.power_data=fft['power_over_f0']; self.phase_data=fft['phase']; self.mean_data=np.load(raw).mean(axis=0)
         self.render_static_outputs(); self.refresh_movie()
     def set_image(self,view,image):
-        image=np.ascontiguousarray(image); h,w=image.shape[:2]; fmt=QImage.Format_RGB888 if image.ndim==3 else QImage.Format_Grayscale8; q=QImage(image.data,w,h,image.strides[0],fmt); view.view.setPixmap(QPixmap.fromImage(q).scaled(300,300,Qt.KeepAspectRatio,Qt.SmoothTransformation)); view.view.setText('')
+        image=np.ascontiguousarray(image); h,w=image.shape[:2]; fmt=QImage.Format_RGB888 if image.ndim==3 else QImage.Format_Grayscale8; q=QImage(image.data,w,h,image.strides[0],fmt); side=max(1,min(view.view.width(),view.view.height())); view.view.setPixmap(QPixmap.fromImage(q).scaled(side,side,Qt.KeepAspectRatio,Qt.SmoothTransformation)); view.view.setText('')
     def normalize(self,data,low,high):
         lo,hi=np.percentile(data,[low,high]); return np.clip((data-lo)/max(hi-lo,1e-12),0,1)
     def render_static_outputs(self):
@@ -98,6 +98,11 @@ class MainWindow(QMainWindow):
     def toggle_video(self):
         if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
         else: self.video_timer.start(100); self.play_btn.setText('Pause')
+    def resizeEvent(self,event):
+        super().resizeEvent(event); QTimer.singleShot(0,self.refresh_output_layout)
+    def refresh_output_layout(self):
+        if hasattr(self,'power_data'): self.render_static_outputs()
+        if hasattr(self,'video_cache') and self.video_cache: self.next_video_frame()
     def run(self):
         if not self.exp.currentText(): return
         source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'spatial_radius':self.radius.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_offset':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(lambda d,t,k:(self.progress.setMaximum(t),self.progress.setValue(d),self.status.setText(f'{k}: {d}/{t}'))); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
