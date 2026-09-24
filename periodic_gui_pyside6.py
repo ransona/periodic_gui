@@ -140,7 +140,10 @@ class MainWindow(QMainWindow):
         if hasattr(self,'video_cache') and self.video_cache: self.next_video_frame()
     def run(self):
         if not self.exp.currentText(): return
-        source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_offset':10.0,'baseline_floor':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(lambda d,t,k:(self.progress.setMaximum(t),self.progress.setValue(d),self.status.setText(f'{k}: {d}/{t}'))); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
+        source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'spatial_sigma':self.sigma.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_offset':10.0,'baseline_floor':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(self.update_progress); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
+    def update_progress(self,done,total,stage):
+        self.progress.setMaximum(max(1,total)); self.progress.setValue(done); self.status.setText(f'{stage}: {done}/{total}')
+        if stage.startswith('saving'): self.info.setPlainText(f'{stage.title()}…\n\nWriting cached analysis outputs. The interface will update automatically when complete.')
     def done(self,path):
         self.run_btn.setEnabled(True); self.load()
         index=self.run_dropdown.findText(Path(path).name)
