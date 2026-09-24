@@ -45,7 +45,7 @@ def run_analysis(cfg, progress):
     period=float(cfg['period']); start=onset+float(cfg['exclude']); duration=float(cfg['duration'])-float(cfg['exclude']); ncyc=int(duration//period); ncycle=max(2,int(round(period*fs))); rel=np.arange(ncycle)/fs; starts=start+np.arange(ncyc)*period; starts=starts[starts+rel[-1]<=times[-1]]; raw_cycle=np.zeros((ncycle,ly,lx),np.float32)
     for j,s in enumerate(starts):
         fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
-    raw_cycle/=len(starts); mean=raw_cycle.mean(0); dff=(raw_cycle-mean)/np.maximum(mean,float(cfg['baseline_floor']));
+    raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); dff=(raw_cycle-mean)/(mean+baseline_offset);
     if cfg['spatial_sigma']>0: dff=gaussian_filter(dff,(0,cfg['spatial_sigma'],cfg['spatial_sigma']),radius=(0,cfg['spatial_radius'],cfg['spatial_radius']),mode='nearest')
     if cfg['temporal']>1:
         if cfg['circular']:
