@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
     def preview_figure(self,item,previous=None):
         path=self.output_path(item)
         if not path: return
-        self.video_widget.hide(); self.preview.show(); self.output_details.setPlainText(str(path)); self.refresh_preview()
+        self.preview.show(); self.output_details.setPlainText(str(path)); self.refresh_preview()
         if path.suffix.lower() == '.svg': self.preview.setText('SVG figure selected. Use “Open selected file” to view it.')
         else:
             self.preview.setText(''); self.refresh_preview()
