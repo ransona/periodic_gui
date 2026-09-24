@@ -21,7 +21,7 @@ class AnalysisWorker(QThread):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('periodicGUI · Frequency-encoded retinotopy'); self.resize(1280,820); self.conditions=[]; self.runs=[]; self.worker=None; self._style(); self.build()
+        super().__init__(); self.setWindowTitle('periodicGUI · Frequency-encoded retinotopy'); self.resize(1024,656); self.setMinimumSize(720,500); self.conditions=[]; self.runs=[]; self.worker=None; self._style(); self.build()
     def _style(self):
         self.setStyleSheet('''QMainWindow { background:#f4f6f8; } QWidget { color:#24313d; font-size:10pt; } QGroupBox { background:white; border:1px solid #dce4e8; border-radius:8px; margin-top:12px; padding:12px; font-weight:600; } QGroupBox::title { subcontrol-origin:margin; left:12px; padding:0 5px; } QPushButton { padding:8px 14px; border-radius:5px; background:#e7eef1; } QPushButton:hover { background:#d5e3e6; } QPushButton#run { background:#1d8f82; color:white; font-weight:600; } QLineEdit, QDoubleSpinBox, QSpinBox, QTextEdit, QListWidget, QComboBox { background:white; border:1px solid #cbd7dc; border-radius:4px; padding:5px; } QListWidget::item:selected { background:#bfe5df; color:#162534; } QProgressBar { border:0; background:#dce4e8; height:12px; border-radius:6px; } QProgressBar::chunk { background:#1d8f82; border-radius:6px; }''')
     def build(self):
@@ -38,7 +38,7 @@ class MainWindow(QMainWindow):
     def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
     def contrast_slider(self,value): w=QSlider(Qt.Horizontal); w.setRange(0,100); w.setValue(value); w.valueChanged.connect(lambda _: self.refresh_preview()); return w
     def panel(self,title):
-        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(360,360); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,1); box.view=label; return box
+        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(180,180); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); layout.addWidget(label,1); box.view=label; return box
     def load(self):
         try:
             p,r,s,c=experiment_info(self.user.currentText(),self.exp.currentText()); self.sources.clear(); self.sources.addItems(s); self.conditions=c; self.conds.clear(); self.conds.addItems([f'{i+1}: x={x.get("F1_x")} y={x.get("F1_y")} stim={x.get("stim")}' for i,x in enumerate(c)]); self.info.setPlainText(f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}'); self.refresh_runs(p); self.status.setText('Experiment loaded.')
