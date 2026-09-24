@@ -35,7 +35,7 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
-    pipeline_version=2
+    pipeline_version=4
     cache_key=hashlib.sha1(json.dumps({**cfg,'pipeline_version':pipeline_version},sort_keys=True).encode()).hexdigest()[:10]
     cache_root=processed/'periodic'; cache_root.mkdir(parents=True,exist_ok=True)
     cached=None
@@ -54,7 +54,7 @@ def run_analysis(cfg, progress):
     period=float(cfg['period']); start=onset+float(cfg['exclude']); duration=float(cfg['duration'])-float(cfg['exclude']); ncyc=int(duration//period); ncycle=max(2,int(round(period*fs))); rel=np.arange(ncycle)/fs; starts=start+np.arange(ncyc)*period; starts=starts[starts+rel[-1]<=times[-1]]; raw_cycle=np.zeros((ncycle,ly,lx),np.float32)
     for j,s in enumerate(starts):
         fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
-    raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); dff=(raw_cycle-mean)/(mean+baseline_offset);
+    raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); baseline_floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean+baseline_offset),baseline_floor); dff=(raw_cycle-mean)/denominator;
     spatial_radius=0
     if cfg['spatial_sigma']>0:
         spatial_radius=int(np.ceil(3*cfg['spatial_sigma']))
