@@ -75,7 +75,7 @@ class MainWindow(QMainWindow):
             if self.sender() is panel.low: panel.high.setValue(min(100,low+1))
             else: panel.low.setValue(max(0,high-1))
             low,high=panel.low.value(),panel.high.value()
-        lo,hi=np.percentile(data,[low,high]); precision='.3f' if panel is self.power_view else '.3g'; panel.high_text.setText(format(hi,precision)); panel.low_text.setText(format(lo,precision)); return np.clip((data-lo)/max(hi-lo,1e-12),0,1)
+        lo,hi=np.percentile(data,[low,high]); panel.high_text.setText(f'{hi:+.3f}'); panel.low_text.setText(f'{lo:+.3f}'); return np.clip((data-lo)/max(hi-lo,1e-12),0,1)
     def set_colorbar(self,panel,cmap,low,high):
         gradient=np.linspace(1,0,256)[:,None]; rgb=(colormaps[cmap](gradient)[...,:3]*255).astype('uint8'); rgb=np.repeat(rgb,18,axis=1); h,w=rgb.shape[:2]; q=QImage(np.ascontiguousarray(rgb).data,w,h,rgb.strides[0],QImage.Format_RGB888); panel.colorbar.setPixmap(QPixmap.fromImage(q).scaled(18,max(80,panel.view.height()),Qt.IgnoreAspectRatio,Qt.SmoothTransformation))
     def render_static_outputs(self):
@@ -97,15 +97,22 @@ class MainWindow(QMainWindow):
         name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; path=run/name
         if path.exists():
             if name not in self.video_cache: self.video_cache[name]=np.load(path)
-            self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.next_video_frame()
+            self.video_index=0; self.time_slider.setMaximum(max(0,len(self.video_cache[name])-1)); self.update_movie_range(); self.next_video_frame()
         else: self.movie_view.view.setPixmap(QPixmap()); self.movie_view.view.setText(f'Missing {name}')
     def seek_video(self,value): self.video_index=value; self.next_video_frame()
     def next_video_frame(self):
         run=self.output_selected_run(); name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
         if arr is None or len(arr)==0: return
-        self.video_index=min(self.video_index,len(arr)-1); movie_norm=self.panel_normalize(arr[self.video_index],self.movie_view); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
+        self.video_index=min(self.video_index,len(arr)-1); lo,hi=self.movie_range; movie_norm=np.clip((arr[self.video_index]-lo)/max(hi-lo,1e-12),0,1); self.set_image(self.movie_view,(movie_norm*255).astype('uint8')); self.set_colorbar(self.movie_view,'gray',0,1); self.movie_view.color_label.setText('Pixel' if self.raw_switch.isChecked() else 'ΔF/F'); self.movie_time.setText(f'{self.video_index/max(len(arr)-1,1)*5:.2f} s'); self.time_slider.blockSignals(True); self.time_slider.setValue(self.video_index); self.time_slider.blockSignals(False); self.video_index=(self.video_index+1)%len(arr) if self.video_timer.isActive() else self.video_index
+    def update_movie_range(self):
+        name='average_cycle_raw.npy' if self.raw_switch.isChecked() else 'average_cycle_dff.npy'; arr=self.video_cache.get(name)
+        if arr is None: return
+        low,high=self.movie_view.low.value(),self.movie_view.high.value()
+        if low>=high: high=min(100,low+1); self.movie_view.high.setValue(high)
+        lo,hi=np.percentile(arr,[low,high]); self.movie_range=(lo,hi); self.movie_view.high_text.setText(f'{hi:+.3f}'); self.movie_view.low_text.setText(f'{lo:+.3f}')
     def refresh_preview(self):
         if hasattr(self,'power_data'): self.render_static_outputs()
+        if hasattr(self,'video_cache') and self.video_cache: self.update_movie_range(); self.next_video_frame()
     def toggle_video(self):
         if self.video_timer.isActive(): self.video_timer.stop(); self.play_btn.setText('Play')
         else: self.video_timer.start(max(1,round(1000/self.fps.value()))); self.play_btn.setText('Pause')
