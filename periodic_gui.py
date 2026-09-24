@@ -37,7 +37,7 @@ def experiment_info(user, exp):
 
 def run_analysis(cfg, progress):
     processed, raw, _, trials = experiment_info(cfg['user_id'],cfg['experiment_id'])
-    pipeline_version=6
+    pipeline_version=7
     cache_key=hashlib.sha1(json.dumps({**cfg,'pipeline_version':pipeline_version},sort_keys=True).encode()).hexdigest()[:10]
     cache_root=processed/'periodic'; cache_root.mkdir(parents=True,exist_ok=True)
     cached=None
@@ -56,7 +56,7 @@ def run_analysis(cfg, progress):
     period=float(cfg['period']); start=onset+float(cfg['exclude']); duration=float(cfg['duration'])-float(cfg['exclude']); ncyc=int(duration//period); ncycle=max(2,int(round(period*fs))); rel=np.arange(ncycle)/fs; starts=start+np.arange(ncyc)*period; starts=starts[starts+rel[-1]<=times[-1]]; raw_cycle=np.zeros((ncycle,ly,lx),np.float32)
     for j,s in enumerate(starts):
         fi=np.abs(times[:,None]-(s+rel)[None,:]).argmin(axis=0); raw_cycle+=movie[fi].astype(np.float32); progress(j+1,len(starts),'cycles')
-    raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_offset=float(cfg.get('baseline_offset',10.0)); baseline_floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean+baseline_offset),baseline_floor); dff=(raw_cycle-mean)/denominator;
+    raw_cycle/=len(starts); mean=raw_cycle.mean(0); baseline_floor=float(cfg.get('baseline_floor',10.0)); denominator=np.maximum(np.abs(mean),baseline_floor); dff=(raw_cycle-mean)/denominator;
     spatial_sigma=float(cfg.get('spatial_sigma',cfg.get('spatial_window',0)))
     spatial_radius=int(np.ceil(3*spatial_sigma))
     if spatial_sigma > 0: dff=gaussian_filter(dff,sigma=(0,spatial_sigma,spatial_sigma),radius=(0,spatial_radius,spatial_radius),mode='nearest')
@@ -71,13 +71,13 @@ def run_analysis(cfg, progress):
     if cfg['detrend']>0 and detrend_frames < len(dff): dff-=uniform_filter1d(dff,size=detrend_frames,axis=0,mode='wrap')
     if cfg['downsample']>1:
         ds=cfg['downsample']; h,w=dff.shape[1]//ds,dff.shape[2]//ds; dff=dff[:,:h*ds,:w*ds].reshape(len(dff),h,ds,w,ds).mean((2,4)); raw_cycle=raw_cycle[:,:h*ds,:w*ds].reshape(len(raw_cycle),h,ds,w,ds).mean((2,4))
-    freq=np.fft.rfftfreq(len(dff),1/fs); ft=np.fft.rfft(dff,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(ft[k]); phase=np.angle(ft[k]); power=amp**2; f0=abs(ft[0])**2; spectrum=np.mean(abs(ft)**2,axis=(1,2));
+    freq=np.fft.rfftfreq(len(raw_cycle),1/fs); raw_ft=np.fft.rfft(raw_cycle,axis=0); target=cfg.get('frequency') or 1/period; k=int(np.argmin(abs(freq-target))); amp=abs(raw_ft[k]); phase=np.angle(raw_ft[k]); f0_amplitude=abs(raw_ft[0]); response_dff=2*amp/np.maximum(f0_amplitude,baseline_floor*len(raw_cycle)); spectrum=np.mean(abs(raw_ft)**2,axis=(1,2));
     existing_numbers=[int(p.name.split('_',1)[0]) for p in cache_root.iterdir() if p.is_dir() and p.name.split('_',1)[0].isdigit()]
-    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape)}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=power/np.maximum(f0,1e-12),frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
+    out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape),'frequency_map':'2 * abs(raw FFT target component) / abs(raw FFT F0 component)'}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=response_dff,frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
     with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
-    fig,ax=plt.subplots(); ax.imshow(phase,cmap='hsv',vmin=-np.pi,vmax=np.pi); fig.colorbar(ax.images[0],ax=ax,label='Phase (rad)'); fig.savefig(out/'phase_map.png',dpi=180); plt.close(fig); fig,ax=plt.subplots(); ax.imshow(power/np.maximum(f0,1e-12),cmap='magma'); fig.colorbar(ax.images[0],ax=ax,label='Power / F0'); fig.savefig(out/'power_over_f0_map.png',dpi=180); plt.close(fig); pos=(freq>0)&(freq<=1); fig,ax=plt.subplots(); ax.plot(freq[pos],spectrum[pos]); ax.axvline(target,color='k',ls=':'); ax.set(xlim=(0,1),xlabel='Frequency (Hz)',ylabel='Mean power'); fig.savefig(out/'spectrum_0to1hz.png',dpi=180); plt.close(fig); (out/'README.txt').write_text('Configuration is in config.json. Outputs: average_cycle_raw.npy, average_cycle_dff.npy, average_cycle_dff.mp4, fft_maps.npz, spectrum.npz, phase_map.png, power_over_f0_map.png, spectrum_0to1hz.png.\n')
+    fig,ax=plt.subplots(); ax.imshow(phase,cmap='hsv',vmin=-np.pi,vmax=np.pi); fig.colorbar(ax.images[0],ax=ax,label='Phase (rad)'); fig.savefig(out/'phase_map.png',dpi=180); plt.close(fig); fig,ax=plt.subplots(); ax.imshow(response_dff,cmap='magma'); fig.colorbar(ax.images[0],ax=ax,label='Periodic amplitude / F0 (ΔF/F)'); fig.savefig(out/'power_over_f0_map.png',dpi=180); plt.close(fig); pos=(freq>0)&(freq<=1); fig,ax=plt.subplots(); ax.plot(freq[pos],spectrum[pos]); ax.axvline(target,color='k',ls=':'); ax.set(xlim=(0,1),xlabel='Frequency (Hz)',ylabel='Mean raw power'); fig.savefig(out/'spectrum_0to1hz.png',dpi=180); plt.close(fig); (out/'README.txt').write_text('Configuration is in config.json. Outputs: average_cycle_raw.npy, average_cycle_dff.npy, average_cycle_dff.mp4, fft_maps.npz, spectrum.npz, phase_map.png, power_over_f0_map.png, spectrum_0to1hz.png.\n')
     return out
 
 
