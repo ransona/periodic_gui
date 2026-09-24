@@ -175,7 +175,7 @@ class MainWindow(QMainWindow):
         source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'minimum_video_value':self.minimum_video_value.value(),'spatial_sigma':self.sigma.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_floor':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(self.update_progress); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
     def update_progress(self,done,total,stage):
         self.progress.setMaximum(max(1,total)); self.progress.setValue(done); self.status.setText(f'{stage}: {done}/{total}')
-        if stage.startswith('saving'): self.info.setPlainText(f'{stage.title()}…\n\nWriting cached analysis outputs. The interface will update automatically when complete.')
+        if stage.startswith('saving') or stage.startswith('complete movie'): self.info.setPlainText(f'{stage.title()}…\n\nWriting cached analysis outputs. The interface will update automatically when complete.')
     def done(self,path):
         self.run_btn.setEnabled(True); self.load()
         index=self.run_dropdown.findText(Path(path).name)
