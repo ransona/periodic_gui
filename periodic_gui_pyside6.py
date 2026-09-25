@@ -7,7 +7,7 @@ from PIL import Image
 from matplotlib import colormaps
 from PySide6.QtCore import QElapsedTimer, QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
 import imageio.v3 as iio
 from periodic_gui import experiment_info, generate_complete_dff, run_analysis
 
@@ -47,8 +47,11 @@ class MainWindow(QMainWindow):
         for widget in (self.phase_view.high_text,self.phase_view.high,self.phase_view.low,self.phase_view.low_text): widget.hide()
         phase_controls=QHBoxLayout(); self.phase_scale=QCheckBox('Scale brightness by power'); self.phase_scale.toggled.connect(self.refresh_preview); phase_controls.addWidget(self.phase_scale); self.phase_view.panel_layout.addLayout(phase_controls)
         controls=QHBoxLayout(); self.raw_switch=QCheckBox('Show raw movie'); self.complete_switch=QCheckBox('Show complete movie'); self.raw_switch.toggled.connect(self.refresh_movie); self.complete_switch.toggled.connect(self.refresh_movie); self.play_btn=QPushButton('Play'); self.play_btn.setFixedWidth(72); self.play_btn.clicked.connect(self.toggle_video); self.time_slider=QSlider(Qt.Horizontal); self.time_slider.valueChanged.connect(self.seek_video); self.fps=QSpinBox(); self.fps.setRange(1,240); self.fps.setValue(60); self.fps.valueChanged.connect(self.update_fps); controls.addWidget(self.raw_switch); controls.addWidget(self.complete_switch); controls.addWidget(self.play_btn); controls.addWidget(self.time_slider,1); controls.addWidget(QLabel('FPS')); controls.addWidget(self.fps); self.movie_time=QLabel('0.00 s'); controls.addWidget(self.movie_time); self.movie_view.panel_layout.addLayout(controls); self.video_frames=None; self.video_index=0; self.video_cache={}; self.video_timer=QTimer(); self.playback_clock=QElapsedTimer(); self.playback_start_index=0; self.video_timer.timeout.connect(self.next_video_frame)
-    def ds(self,v): w=QDoubleSpinBox(); w.setRange(0,100000); w.setDecimals(4); w.setValue(v); return w
-    def ispin(self,v): w=QSpinBox(); w.setRange(1,10000); w.setValue(v); return w
+    def ds(self,v): w=QLineEdit(str(v)); w.setFixedHeight(28); return w
+    def ispin(self,v): w=QLineEdit(str(v)); w.setFixedHeight(28); return w
+    def number(self,widget,integer=False):
+        value=float(widget.text())
+        return int(value) if integer else value
     def panel(self,title,color_label):
         box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); row=QHBoxLayout(); ranges=QVBoxLayout(); box.high_text=QLabel(''); box.low_text=QLabel(''); box.high=QSlider(Qt.Vertical); box.low=QSlider(Qt.Vertical); box.high.setRange(0,100); box.low.setRange(0,100); box.high.setValue(95); box.low.setValue(5); ranges.addWidget(box.high_text,0,Qt.AlignCenter); ranges.addWidget(box.high,1); ranges.addWidget(box.low,1); ranges.addWidget(box.low_text,0,Qt.AlignCenter); row.addLayout(ranges); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(40,40); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); row.addWidget(label,1); bar=QVBoxLayout(); box.colorbar=QLabel(); box.colorbar.setFixedWidth(18); box.colorbar.setMinimumHeight(80); box.color_label=QLabel(color_label); box.color_label.setWordWrap(True); box.color_label.setMaximumWidth(55); bar.addWidget(box.colorbar,1); bar.addWidget(box.color_label); row.addLayout(bar); layout.addLayout(row,1); box.view=label; box.panel_layout=layout; return box
     def load(self):
@@ -63,7 +66,7 @@ class MainWindow(QMainWindow):
         try:
             speed=float(condition.get('F1_speed',''))
             if speed > 0:
-                period=1/speed; self.period.setValue(period); self.exclude.setValue(period)
+                period=1/speed; self.period.setText(f'{period:g}'); self.exclude.setText(f'{period:g}')
                 summary=f"Stimulus: {condition.get('F1_type','unknown')}\nSpeed: {speed:g} cycles/s\nEstimated period: {period:g} s\n\n"
             else: summary='Stimulus speed unavailable.\n\n'
         except (TypeError,ValueError): summary='Stimulus speed unavailable.\n\n'
@@ -172,7 +175,10 @@ class MainWindow(QMainWindow):
         if hasattr(self,'video_cache') and self.video_cache: self.next_video_frame()
     def run(self):
         if not self.exp.currentText(): return
-        source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'; cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.period.value(),'duration':self.duration.value(),'exclude':self.exclude.value(),'frequency':self.frequency.value() or None,'minimum_video_value':self.minimum_video_value.value(),'spatial_sigma':self.sigma.value(),'temporal':self.temporal.value(),'circular':self.circular.currentText()=='Circular','detrend':self.detrend.value(),'downsample':self.downsample.value(),'baseline_floor':10.0}; self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(self.update_progress); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
+        source=self.sources.currentItem().text() if self.sources.currentItem() else 'P1/R001/suite2p/plane0'
+        try: cfg={'user_id':self.user.currentText(),'experiment_id':self.exp.currentText(),'source':source,'period':self.number(self.period),'duration':self.number(self.duration),'exclude':self.number(self.exclude),'frequency':self.number(self.frequency) or None,'minimum_video_value':self.number(self.minimum_video_value),'spatial_sigma':self.number(self.sigma),'temporal':self.number(self.temporal,True),'circular':self.circular.currentText()=='Circular','detrend':self.number(self.detrend),'downsample':self.number(self.downsample,True),'baseline_floor':10.0}
+        except ValueError: QMessageBox.warning(self,'Invalid analysis setting','Enter numeric values in all analysis-setting fields.'); return
+        self.run_btn.setEnabled(False); self.worker=AnalysisWorker(cfg); self.worker.progress.connect(self.update_progress); self.worker.finished_run.connect(self.done); self.worker.failed.connect(self.fail); self.worker.start()
     def update_progress(self,done,total,stage):
         self.progress.setMaximum(max(1,total)); self.progress.setValue(done); self.status.setText(f'{stage}: {done}/{total}')
         if stage.startswith('saving') or stage.startswith('complete movie'): self.info.setPlainText(f'{stage.title()}…\n\nWriting cached analysis outputs. The interface will update automatically when complete.')
