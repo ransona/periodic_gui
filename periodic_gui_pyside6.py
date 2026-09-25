@@ -5,9 +5,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from matplotlib import colormaps
+import imageio.v2 as imageio
 from PySide6.QtCore import QElapsedTimer, QUrl, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QDesktopServices, QImage, QPixmap
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QSplitter, QTabWidget, QTextEdit, QVBoxLayout, QWidget, QGridLayout, QCheckBox, QSizePolicy)
 import imageio.v3 as iio
 from periodic_gui import experiment_info, generate_complete_dff, run_analysis
 
@@ -53,7 +54,7 @@ class MainWindow(QMainWindow):
         value=float(widget.text())
         return int(value) if integer else value
     def panel(self,title,color_label):
-        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); row=QHBoxLayout(); ranges=QVBoxLayout(); box.high_text=QLabel(''); box.low_text=QLabel(''); box.high=QSlider(Qt.Vertical); box.low=QSlider(Qt.Vertical); box.high.setRange(0,100); box.low.setRange(0,100); box.high.setValue(95); box.low.setValue(5); ranges.addWidget(box.high_text,0,Qt.AlignCenter); ranges.addWidget(box.high,1); ranges.addWidget(box.low,1); ranges.addWidget(box.low_text,0,Qt.AlignCenter); row.addLayout(ranges); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(40,40); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); row.addWidget(label,1); bar=QVBoxLayout(); box.colorbar=QLabel(); box.colorbar.setFixedWidth(18); box.colorbar.setMinimumHeight(80); box.color_label=QLabel(color_label); box.color_label.setWordWrap(True); box.color_label.setMaximumWidth(55); bar.addWidget(box.colorbar,1); bar.addWidget(box.color_label); row.addLayout(bar); layout.addLayout(row,1); box.view=label; box.panel_layout=layout; return box
+        box=QWidget(); layout=QVBoxLayout(box); layout.setContentsMargins(2,2,2,2); heading=QLabel(title); heading.setAlignment(Qt.AlignCenter); layout.addWidget(heading); row=QHBoxLayout(); ranges=QVBoxLayout(); box.high_text=QLabel(''); box.low_text=QLabel(''); box.high=QSlider(Qt.Vertical); box.low=QSlider(Qt.Vertical); box.high.setRange(0,100); box.low.setRange(0,100); box.high.setValue(95); box.low.setValue(5); ranges.addWidget(box.high_text,0,Qt.AlignCenter); ranges.addWidget(box.high,1); ranges.addWidget(box.low,1); ranges.addWidget(box.low_text,0,Qt.AlignCenter); row.addLayout(ranges); label=QLabel('No cached output'); label.setAlignment(Qt.AlignCenter); label.setMinimumSize(40,40); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored); label.setStyleSheet('background:white;border:1px solid #dce4e8;'); label.setContextMenuPolicy(Qt.CustomContextMenu); label.customContextMenuRequested.connect(lambda position,panel=box:self.show_export_menu(panel,position)); row.addWidget(label,1); bar=QVBoxLayout(); box.colorbar=QLabel(); box.colorbar.setFixedWidth(18); box.colorbar.setMinimumHeight(80); box.color_label=QLabel(color_label); box.color_label.setWordWrap(True); box.color_label.setMaximumWidth(55); bar.addWidget(box.colorbar,1); bar.addWidget(box.color_label); row.addLayout(bar); layout.addLayout(row,1); box.view=label; box.panel_layout=layout; return box
     def load(self):
         try:
             p,r,s,c=experiment_info(self.user.currentText(),self.exp.currentText()); self.sources.clear(); self.sources.addItems(s); self.conditions=c; self.conds.clear(); self.conds.addItems([f'{i+1}: {x.get("F1_type","stimulus")} | x={x.get("F1_x")} y={x.get("F1_y")}' for i,x in enumerate(c)]); self.info.setPlainText(f'Processed: {p}\nRaw: {r}\nConditions: {len(c)}'); self.refresh_runs(p); self.apply_condition(0); self.status.setText('Experiment loaded.')
@@ -90,7 +91,7 @@ class MainWindow(QMainWindow):
         fft=np.load(maps); self.power_data=fft['power_over_f0']; self.phase_data=fft['phase']; self.mean_data=np.load(raw).mean(axis=0)
         self.render_static_outputs(); self.refresh_movie()
     def set_image(self,view,image):
-        image=np.ascontiguousarray(image); h,w=image.shape[:2]; fmt=QImage.Format_RGB888 if image.ndim==3 else QImage.Format_Grayscale8; q=QImage(image.data,w,h,image.strides[0],fmt); side=max(1,min(view.view.width(),view.view.height())); view.view.setPixmap(QPixmap.fromImage(q).scaled(side,side,Qt.KeepAspectRatio,Qt.SmoothTransformation)); view.view.setText('')
+        image=np.ascontiguousarray(image); view.image_data=image; h,w=image.shape[:2]; fmt=QImage.Format_RGB888 if image.ndim==3 else QImage.Format_Grayscale8; q=QImage(image.data,w,h,image.strides[0],fmt); side=max(1,min(view.view.width(),view.view.height())); view.view.setPixmap(QPixmap.fromImage(q).scaled(side,side,Qt.KeepAspectRatio,Qt.SmoothTransformation)); view.view.setText('')
     def normalize(self,data,low,high):
         lo,hi=np.percentile(data,[low,high]); return np.clip((data-lo)/max(hi-lo,1e-12),0,1)
     def panel_normalize(self,data,panel):
@@ -153,6 +154,33 @@ class MainWindow(QMainWindow):
         else: self.playback_start_index=self.video_index; self.playback_clock.start(); self.video_timer.start(10); self.play_btn.setText('Pause')
     def update_fps(self):
         if self.video_timer.isActive(): self.playback_start_index=self.video_index; self.playback_clock.restart()
+    def show_export_menu(self,panel,position):
+        if not hasattr(panel,'image_data'): return
+        menu=QMenu(self); image_action=menu.addAction('Export displayed image…'); movie_action=None
+        if panel is self.movie_view: movie_action=menu.addAction('Export displayed movie…')
+        chosen=menu.exec(panel.view.mapToGlobal(position))
+        if chosen is image_action: self.export_panel_image(panel)
+        elif chosen is movie_action: self.export_displayed_movie()
+    def export_panel_image(self,panel):
+        path,_=QFileDialog.getSaveFileName(self,'Export displayed image','displayed_output.png','PNG image (*.png)')
+        if not path: return
+        if not path.lower().endswith('.png'): path+='.png'
+        iio.imwrite(path,panel.image_data)
+        self.status.setText(f'Exported image: {path}')
+    def export_displayed_movie(self):
+        name=self.movie_name(); movie=self.video_cache.get(name)
+        if movie is None:
+            QMessageBox.warning(self,'No movie loaded','Select a displayed movie before exporting.')
+            return
+        path,_=QFileDialog.getSaveFileName(self,'Export displayed movie','displayed_movie.mp4','MP4 video (*.mp4)')
+        if not path: return
+        if not path.lower().endswith('.mp4'): path+='.mp4'
+        lo,hi=self.movie_range
+        try:
+            with imageio.get_writer(path,fps=self.fps.value(),codec='libx264',quality=8) as writer:
+                for frame in movie: writer.append_data(np.clip((frame-lo)/max(hi-lo,1e-12)*255,0,255).astype('uint8'))
+            self.status.setText(f'Exported movie: {path}')
+        except Exception as error: QMessageBox.critical(self,'Movie export failed',str(error))
     def generate_complete_movie(self):
         run=self.selected_run() or self.output_selected_run()
         if not run:
