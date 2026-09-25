@@ -1,16 +1,28 @@
 # periodicGUI
 
-`periodicGUI` is a PySide6 desktop application for frequency-encoded imaging retinotopy. Enter a lab `user ID` and `experiment ID`, load the experiment, inspect available planes/channels and stimulus conditions, choose analysis settings, and run a cached FFT analysis.
-
-The pipeline uses Timeline microscope frame times, BonVision stimulus timing, Suite2p `data.bin`, and the experiment trial table. It can exclude an initial portion of the stimulus, average repeated cycles, apply spatial Gaussian and temporal centered/circular smoothing, detrend with a moving window, and optionally downsample spatially.
-
-Outputs are stored under the experiment root in `periodic/` with a hash-named run folder containing configuration JSON, averaged raw/ΔF/F cycle videos, phase and amplitude maps, a 0–1 Hz spectrum, and a README sidecar. Re-running identical settings reuses the cached run.
+A PySide6 desktop tool for periodic-response imaging analysis. It loads a lab experiment, derives grating timing from its trial table, generates cached frequency/phase maps, and previews cycle and full-trial DFF movies.
 
 ## Run
 
 ```bash
-conda install -n sci -c conda-forge pyside6
-conda run -n sci python periodic_gui_pyside6.py
+conda run -n sci python /home/adamranson/code/periodicGUI/periodic_gui_pyside6.py
 ```
 
-The GitHub repository is intended to be private under `ransona/periodicGUI`.
+On launch, the experiment defaults to `2026-09-23_06_ESYB190`. Click **Load experiment**, choose a cached run, adjust settings, and click **Run FFT analysis**.
+
+The grating condition panel reports the stimulus speed and inferred period. These populate the period and initial-exclusion fields. Default spatial Gaussian sigma and temporal smoothing are both 5.
+
+## Outputs
+
+Cached runs live in the experiment's `periodic/` folder as numbered, dated directories such as `001_260924`.
+
+The Outputs tab shows:
+
+- periodic response amplitude relative to the raw DC baseline (`2|Ff|/|F0|`);
+- preferred phase;
+- mean cycle frame; and
+- the raw or DFF average-cycle movie.
+
+Use **Generate complete DFF movie** for the full trial. It loads the selected trial into RAM, applies configured spatial/temporal filtering and detrending, then writes `complete_dff.npy`, `complete_dff.mp4`, and `complete_dff.json` into the selected run. Selecting **Show complete movie** generates it on demand if absent.
+
+The `Minimum video value after offset` setting offsets the entire source movie so its global minimum is at least the requested value (default 10). This prevents unstable baseline normalization for signed imaging data.
