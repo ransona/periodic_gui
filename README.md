@@ -2,6 +2,23 @@
 
 A PySide6 desktop tool for periodic-response imaging analysis. It loads a lab experiment, derives grating timing from its trial table, generates cached frequency/phase maps, and previews cycle and full-trial DFF movies.
 
+## Install or repair
+
+This program expects the lab `preprocess_pipeline` package and its data-path configuration to already be available. The recommended Python environment is `sci`:
+
+```bash
+cd /home/adamranson/code/periodicGUI
+conda run -n sci python -m pip install -r requirements.txt
+```
+
+If the Qt application cannot start on Debian/Ubuntu and reports an `xcb` or `xcb-cursor` error, install the system runtime once:
+
+```bash
+sudo apt install libxcb-cursor0
+```
+
+If MP4 export or video generation reports that FFmpeg is unavailable, rerun the `pip install` command above; it installs ImageIO's FFmpeg support.
+
 ## Run
 
 ```bash
