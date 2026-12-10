@@ -184,7 +184,7 @@ class MainWindow(QMainWindow):
         if not path.lower().endswith('.mp4'): path+='.mp4'
         lo,hi=self.movie_range
         try:
-            with imageio.get_writer(path,fps=self.fps.value(),codec='libx264',quality=8) as writer:
+            with imageio.get_writer(path,format='FFMPEG',fps=self.fps.value(),codec='libx264',quality=8) as writer:
                 for frame in movie: writer.append_data(np.clip((frame-lo)/max(hi-lo,1e-12)*255,0,255).astype('uint8'))
             self.status.setText(f'Exported movie: {path}')
         except Exception as error: QMessageBox.critical(self,'Movie export failed',str(error))

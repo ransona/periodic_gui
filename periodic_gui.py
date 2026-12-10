@@ -84,7 +84,7 @@ def run_analysis(cfg, progress):
     out=cache_root/f'{max(existing_numbers,default=-1)+1:03d}_{date.today():%y%m%d}'; out.mkdir(parents=True,exist_ok=False); cfg={**cfg,'pipeline_version':pipeline_version,'cache_key':cache_key,'source_minimum':source_minimum,'applied_video_offset':video_offset,'resolved_spatial_sigma':spatial_sigma,'resolved_spatial_radius':spatial_radius,'resolved_onset':onset,'sampling_frequency':fs,'selected_frequency':float(freq[k]),'cycles':len(starts),'shape':list(dff.shape),'frequency_map':'2 * abs(filtered raw FFT target component) / abs(filtered raw FFT F0 component)'}; (out/'config.json').write_text(json.dumps(cfg,indent=2)); np.save(out/'average_cycle_raw.npy',raw_cycle); np.save(out/'average_cycle_dff.npy',dff); np.savez_compressed(out/'fft_maps.npz',phase=phase,amplitude=amp,power_over_f0=response_dff,frequencies_hz=freq,mean_power=spectrum); np.savez_compressed(out/'spectrum.npz',frequencies_hz=freq,mean_power=spectrum)
     progress(2,3,'saving video and figures')
     lo,hi=np.percentile(dff,[1,99]); with_writer=out/'average_cycle_dff.mp4'; frames=np.clip((dff-lo)/(hi-lo)*255,0,255).astype('uint8');
-    with imageio.get_writer(with_writer,fps=fs,codec='libx264',quality=8) as wr:
+    with imageio.get_writer(with_writer,format='FFMPEG',fps=fs,codec='libx264',quality=8) as wr:
         for i,frame in enumerate(frames): wr.append_data(frame)
     fig,ax=plt.subplots(); ax.imshow(phase,cmap='hsv',vmin=-np.pi,vmax=np.pi); fig.colorbar(ax.images[0],ax=ax,label='Phase (rad)'); fig.savefig(out/'phase_map.png',dpi=180); plt.close(fig); fig,ax=plt.subplots(); ax.imshow(response_dff,cmap='magma'); fig.colorbar(ax.images[0],ax=ax,label='Periodic amplitude / F0 (ΔF/F)'); fig.savefig(out/'power_over_f0_map.png',dpi=180); plt.close(fig); pos=(freq>0)&(freq<=1); fig,ax=plt.subplots(); ax.plot(freq[pos],spectrum[pos]); ax.axvline(target,color='k',ls=':'); ax.set(xlim=(0,1),xlabel='Frequency (Hz)',ylabel='Mean raw power'); fig.savefig(out/'spectrum_0to1hz.png',dpi=180); plt.close(fig); (out/'README.txt').write_text('Configuration is in config.json. Outputs: average_cycle_raw.npy, average_cycle_dff.npy, average_cycle_dff.mp4, fft_maps.npz, spectrum.npz, phase_map.png, power_over_f0_map.png, spectrum_0to1hz.png.\n'); progress(3,3,'saving complete')
     return out
@@ -120,7 +120,7 @@ def generate_complete_dff(cfg, out, progress):
     progress(4,total,'complete movie: saving data')
     destination=Path(out)/'complete_dff.npy'; disk_movie=np.lib.format.open_memmap(destination,mode='w+',dtype='float32',shape=complete.shape); disk_movie[:]=complete; disk_movie.flush(); del disk_movie
     samples=np.concatenate([complete[i].ravel()[::64] for i in range(0,len(indices),max(1,len(indices)//100))]); lo,hi=np.percentile(samples,[1,99]); writer=Path(out)/'complete_dff.mp4'
-    with imageio.get_writer(writer,fps=fs,codec='libx264',quality=8) as wr:
+    with imageio.get_writer(writer,format='FFMPEG',fps=fs,codec='libx264',quality=8) as wr:
         for i in range(len(indices)):
             wr.append_data(np.clip((complete[i]-lo)/max(hi-lo,1e-12)*255,0,255).astype('uint8'))
             if i%10==0: progress(i+5,total,'complete movie: saving video')
