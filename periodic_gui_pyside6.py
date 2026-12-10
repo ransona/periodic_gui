@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """PySide6 GUI for periodic retinotopy analysis."""
-import json, os, pwd, sys
+import getpass, json, os, pwd, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -39,9 +39,10 @@ class MainWindow(QMainWindow):
         for account in pwd.getpwall():
             home=Path(account.pw_dir)
             if account.pw_dir.startswith('/home/') and home.is_dir(): users.append(account.pw_name)
-        return sorted(set(users),key=lambda name:(name!='adamranson',name.lower()))
+        current=getpass.getuser()
+        return sorted(set(users),key=lambda name:(name!=current,name.lower()))
     def build(self):
-        root=QWidget(); self.setCentralWidget(root); outer=QVBoxLayout(root); load=QWidget(); lf=QHBoxLayout(load); lf.setContentsMargins(0,0,0,0); self.user=QComboBox(); self.user.addItems(self.machine_users()); self.user.setMaxVisibleItems(20); self.user.setCurrentText('adamranson'); self.exp=QComboBox(); self.exp.setEditable(True); self.exp.addItem('2026-09-23_06_ESYB190'); self.load_btn=QPushButton('Load experiment'); self.load_btn.clicked.connect(self.load); self.run_dropdown=QComboBox(); self.run_dropdown.currentIndexChanged.connect(self.show_output_run); lf.addWidget(QLabel('User')); lf.addWidget(self.user); lf.addWidget(QLabel('Experiment')); lf.addWidget(self.exp,1); lf.addWidget(self.load_btn); lf.addWidget(QLabel('Cached run')); lf.addWidget(self.run_dropdown,1); outer.addWidget(load)
+        root=QWidget(); self.setCentralWidget(root); outer=QVBoxLayout(root); load=QWidget(); lf=QHBoxLayout(load); lf.setContentsMargins(0,0,0,0); self.user=QComboBox(); self.user.addItems(self.machine_users()); self.user.setMaxVisibleItems(20); self.user.setCurrentText(getpass.getuser() if self.user.findText(getpass.getuser())>=0 else 'adamranson'); self.exp=QComboBox(); self.exp.setEditable(True); self.exp.addItem('2026-09-23_06_ESYB190'); self.load_btn=QPushButton('Load experiment'); self.load_btn.clicked.connect(self.load); self.run_dropdown=QComboBox(); self.run_dropdown.currentIndexChanged.connect(self.show_output_run); lf.addWidget(QLabel('User')); lf.addWidget(self.user); lf.addWidget(QLabel('Experiment')); lf.addWidget(self.exp,1); lf.addWidget(self.load_btn); lf.addWidget(QLabel('Cached run')); lf.addWidget(self.run_dropdown,1); outer.addWidget(load)
         self.tabs=QTabWidget(); self.tabs.currentChanged.connect(self.on_tab_changed); outer.addWidget(self.tabs,1); analysis_tab=QWidget(); self.tabs.addTab(analysis_tab,'Analysis'); analysis_outer=QVBoxLayout(analysis_tab)
         split=QSplitter(Qt.Horizontal); analysis_outer.addWidget(split); left=QWidget(); ll=QVBoxLayout(left); self.sources=QListWidget(); self.conds=QListWidget(); self.runsbox=QListWidget(); self.conds.currentRowChanged.connect(self.show_condition); self.runsbox.currentRowChanged.connect(self.show_run); ll.addWidget(QLabel('Recording sources')); ll.addWidget(self.sources); ll.addWidget(QLabel('Stimulus conditions')); ll.addWidget(self.conds); ll.addWidget(QLabel('Cached runs')); ll.addWidget(self.runsbox); split.addWidget(left)
         right=QWidget(); rl=QVBoxLayout(right); self.info=QTextEdit(); self.info.setReadOnly(True); rl.addWidget(self.info,1); settings=QGroupBox('Analysis settings'); form=QFormLayout(settings); self.period=self.ds(5); self.duration=self.ds(300); self.exclude=self.ds(0); self.frequency=self.ds(0); self.minimum_video_value=self.ds(10); self.sigma=self.ds(5); self.temporal=self.ispin(5); self.detrend=self.ds(30); self.downsample=self.ispin(1); self.circular=QComboBox(); self.circular.addItems(['Circular','Non-circular']);
